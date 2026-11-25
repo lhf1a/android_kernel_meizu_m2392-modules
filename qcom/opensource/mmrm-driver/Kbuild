@@ -1,0 +1,25 @@
+
+ifndef MMRM_ROOT
+MMRM_ROOT := $(src)
+endif
+include $(MMRM_ROOT)/config/waipiommrm.conf
+subdir-ccflags-y += -include $(MMRM_ROOT)/config/waipiommrmconf.h
+
+ifneq ($(CONFIG_ARCH_QTI_VM), y)
+
+obj-m += driver/
+obj-$(CONFIG_MSM_MMRM_TEST) += test/
+
+ifeq ($(CONFIG_MSM_MMRM_VM),y)
+LINUXINCLUDE += -I$(MMRM_ROOT)/vm/common/inc/
+obj-m += vm/be/
+endif
+
+else
+
+LINUXINCLUDE += -I$(MMRM_ROOT)/vm/common/inc/
+
+obj-m += vm/fe/
+#obj-y += vm/fe/vm_test/
+
+endif

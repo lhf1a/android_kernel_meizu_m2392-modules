@@ -1,0 +1,2 @@
+obj-m += meizu-sys.o
+meizu-sys-y := meizu_sys.o

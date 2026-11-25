@@ -1,0 +1,4 @@
+# Meizu AW8697 haptic controller.
+obj-m += haptic_hv.o
+haptic_hv-y := haptic_core.o aw869x.o meizu_calibration.o
+ccflags-y += -I$(src)

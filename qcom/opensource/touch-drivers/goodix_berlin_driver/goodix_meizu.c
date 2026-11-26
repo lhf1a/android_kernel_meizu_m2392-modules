@@ -525,15 +525,35 @@ static ssize_t game_mode_node_store(struct device *dev,
 	return ret ? ret : count;
 }
 
+static ssize_t fod_en_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	return sysfs_emit(buf, "%d\n", READ_ONCE(FOD_switch_enable) ? 1 : 0);
+}
+
+static ssize_t fod_en_store(struct device *dev,
+		struct device_attribute *attr, const char *buf, size_t count)
+{
+	unsigned int enabled;
+	int ret = kstrtouint(buf, 0, &enabled);
+
+	if (ret || enabled > 1)
+		return -EINVAL;
+	WRITE_ONCE(FOD_switch_enable, enabled);
+	return count;
+}
+
 /* Original nodes have mode 0220 and no show handler. */
 static DEVICE_ATTR(gesture_info, 0220, NULL, gesture_info_store);
 static DEVICE_ATTR(fod_report, 0220, NULL, fod_report_store);
+static DEVICE_ATTR(fod_en, 0664, fod_en_show, fod_en_store);
 static DEVICE_ATTR(goodix_ts_FOD_node, 0220, NULL, goodix_ts_FOD_node_store);
 static DEVICE_ATTR(charge_enable_node, 0220, NULL, charge_enable_node_store);
 static DEVICE_ATTR(game_mode_node, 0220, NULL, game_mode_node_store);
 static struct attribute *meizu_attrs[] = {
 	&dev_attr_gesture_info.attr,
 	&dev_attr_fod_report.attr,
+	&dev_attr_fod_en.attr,
 	&dev_attr_goodix_ts_FOD_node.attr,
 	&dev_attr_charge_enable_node.attr,
 	&dev_attr_game_mode_node.attr,

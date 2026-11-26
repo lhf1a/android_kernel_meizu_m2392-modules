@@ -812,6 +812,20 @@ static int dsi_panel_update_backlight(struct dsi_panel *panel,
 		dsi->mode_flags |= MIPI_DSI_MODE_LPM;
 	}
 
+	if (dsi_panel_is_m2392(panel) && panel->meizu_hbm_mode) {
+		if (raw_bl == 0) {
+			panel->meizu_hbm_mode = 0;
+			panel->meizu_saved_bl = 0;
+		} else {
+			panel->meizu_saved_bl = raw_bl;
+			if (unlikely(panel->bl_config.lp_mode))
+				dsi->mode_flags = mode_flags;
+			return 0;
+		}
+	} else if (dsi_panel_is_m2392(panel) && !panel->meizu_aod_active && raw_bl > 0) {
+		panel->meizu_saved_bl = raw_bl;
+	}
+
 	if (dsi_panel_is_m2392(panel) && panel->meizu_aod_active) {
 		if (raw_bl == 0) {
 			panel->meizu_last_aod_command = -1;
@@ -851,6 +865,82 @@ static int dsi_panel_update_backlight(struct dsi_panel *panel,
 	if (unlikely(panel->bl_config.lp_mode))
 		dsi->mode_flags = mode_flags;
 
+	return rc;
+}
+
+int dsi_panel_meizu_set_hbm(struct dsi_panel *panel, int mode)
+{
+	int rc = 0;
+
+	if (!panel || !dsi_panel_is_m2392(panel))
+		return -EINVAL;
+
+	mutex_lock(&panel->panel_lock);
+	if (!panel->panel_initialized) {
+		rc = -EFAULT;
+		goto out;
+	}
+
+	if (mode > 0) {
+		enum dsi_cmd_set_type cmd;
+		u32 target_mode = panel->meizu_aod_active ? 2 : 1;
+
+		if (panel->meizu_hbm_mode == target_mode)
+			goto out;
+
+		cmd = panel->meizu_aod_active ?
+			DSI_CMD_SET_M2392_AOD_HBM : DSI_CMD_SET_M2392_HBM_ON;
+		if (!panel->cur_mode || !panel->cur_mode->priv_info ||
+		    panel->cur_mode->priv_info->cmd_sets[cmd].count == 0)
+			cmd = DSI_CMD_SET_M2392_HBM_ON;
+
+		if (panel->cur_mode && panel->cur_mode->priv_info &&
+		    panel->cur_mode->priv_info->cmd_sets[cmd].count > 0) {
+			rc = dsi_panel_tx_cmd_set(panel, cmd);
+		} else {
+			u8 hbm_dbv[2] = { 0x0f, 0x42 };
+			ssize_t wrc = mipi_dsi_dcs_write(&panel->mipi_device,
+				0x51, hbm_dbv, sizeof(hbm_dbv));
+			rc = wrc < 0 ? (int)wrc : 0;
+		}
+		if (!rc)
+			panel->meizu_hbm_mode = target_mode;
+		DSI_INFO("m2392 HBM ON: req=%d aod=%d cmd=%d rc=%d\n",
+			mode, panel->meizu_aod_active, cmd, rc);
+	} else {
+		u32 prev = panel->meizu_hbm_mode;
+		u32 restore_bl;
+
+		if (!prev)
+			goto out;
+
+		panel->meizu_hbm_mode = 0;
+		restore_bl = panel->meizu_saved_bl ?
+			panel->meizu_saved_bl : panel->bl_config.bl_level;
+
+		if (panel->meizu_aod_active) {
+			if (panel->cur_mode && panel->cur_mode->priv_info &&
+			    panel->cur_mode->priv_info->cmd_sets[DSI_CMD_SET_M2392_HBM_AOD].count > 0)
+				rc = dsi_panel_tx_cmd_set(panel, DSI_CMD_SET_M2392_HBM_AOD);
+			panel->meizu_last_aod_command = -1;
+			if (!rc && panel->bl_config.bl_level > 0) {
+				enum dsi_cmd_set_type aod_cmd =
+					dsi_panel_m2392_aod_cmd_for_bl(panel->bl_config.bl_level);
+				if (panel->cur_mode && panel->cur_mode->priv_info &&
+				    panel->cur_mode->priv_info->cmd_sets[aod_cmd].count > 0) {
+					rc = dsi_panel_tx_cmd_set(panel, aod_cmd);
+					if (!rc)
+						panel->meizu_last_aod_command = aod_cmd;
+				}
+			}
+		} else {
+			rc = dsi_panel_update_backlight(panel, restore_bl);
+		}
+		DSI_INFO("m2392 HBM OFF: prev=%u aod=%d restore_bl=%u rc=%d\n",
+			prev, panel->meizu_aod_active, restore_bl, rc);
+	}
+out:
+	mutex_unlock(&panel->panel_lock);
 	return rc;
 }
 
@@ -2174,6 +2264,10 @@ const char *cmd_set_prop_map[DSI_CMD_SET_MAX] = {
 	"qcom,mdss-dsi-hop-auto-40hz-commands",
 	"qcom,mdss-dsi-aod-low-mode-command",
 	"qcom,mdss-dsi-aod-high-mode-command",
+	"qcom,mdss-dsi-set-hbm-on-commands",
+	"qcom,mdss-dsi-set-hbm-off-commands",
+	"qcom,mdss-dsi-aod-hbm-command",
+	"qcom,mdss-dsi-hbm-aod-command",
 };
 
 const char *cmd_set_state_map[DSI_CMD_SET_MAX] = {
@@ -2224,6 +2318,10 @@ const char *cmd_set_state_map[DSI_CMD_SET_MAX] = {
 	"qcom,mdss-dsi-hop-auto-40hz-commands-state",
 	"qcom,mdss-dsi-aod-low-mode-command-state",
 	"qcom,mdss-dsi-aod-high-mode-command-state",
+	"qcom,mdss-dsi-set-hbm-on-commands-state",
+	"qcom,mdss-dsi-set-hbm-off-commands-state",
+	"qcom,mdss-dsi-aod-hbm-command-state",
+	"qcom,mdss-dsi-hbm-aod-command-state",
 };
 
 int dsi_panel_get_cmd_pkt_count(const char *data, u32 length, u32 *cnt)
@@ -4757,6 +4855,7 @@ int dsi_panel_set_lp1(struct dsi_panel *panel)
 		rc = dsi_panel_tx_cmd_set(panel, cmd);
 		if (!rc) {
 			panel->meizu_aod_active = true;
+			panel->meizu_hbm_mode = 0;
 			panel->meizu_last_aod_command =
 				(cmd == DSI_CMD_SET_LP1) ? -1 : (int)cmd;
 		} else {
@@ -4853,11 +4952,13 @@ int dsi_panel_set_nolp(struct dsi_panel *panel)
 	if (dsi_panel_is_m2392(panel)) {
 		panel->meizu_aod_active = false;
 		panel->meizu_last_aod_command = -1;
-		if (!rc && panel->bl_config.bl_level > 0)
+		if (panel->meizu_hbm_mode == 2)
+			panel->meizu_hbm_mode = 1;
+		if (!rc && !panel->meizu_hbm_mode && panel->bl_config.bl_level > 0)
 			dsi_panel_update_backlight(panel,
 				panel->bl_config.bl_level);
-		DSI_INFO("m2392 NOLP: restored bl=%u rc=%d\n",
-			panel->bl_config.bl_level, rc);
+		DSI_INFO("m2392 NOLP: restored bl=%u hbm=%u rc=%d\n",
+			panel->bl_config.bl_level, panel->meizu_hbm_mode, rc);
 	}
 exit:
 	mutex_unlock(&panel->panel_lock);
@@ -5317,6 +5418,7 @@ int dsi_panel_disable(struct dsi_panel *panel)
 	if (dsi_panel_is_m2392(panel)) {
 		panel->meizu_aod_active = false;
 		panel->meizu_last_aod_command = -1;
+		panel->meizu_hbm_mode = 0;
 	}
 
 	mutex_unlock(&panel->panel_lock);

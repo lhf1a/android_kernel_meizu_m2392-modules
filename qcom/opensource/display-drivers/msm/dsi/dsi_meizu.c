@@ -239,6 +239,22 @@ static ssize_t meizu_factory_show(struct kobject *kobj,
 		for (i = 0; i < factory->register_count; i++)
 			length += sysfs_emit_at(buf, length, "%02x ", factory->registers[i]);
 		length += sysfs_emit_at(buf, length, "\n");
+	} else if (!strcmp(attr->attr.name, "hbm")) {
+		mutex_lock(&display->display_lock);
+		mutex_lock(&display->panel->panel_lock);
+		length = sysfs_emit(buf, "%u\n", display->panel->meizu_hbm_mode);
+		mutex_unlock(&display->panel->panel_lock);
+		mutex_unlock(&display->display_lock);
+	} else if (!strcmp(attr->attr.name, "ofp_press_status")) {
+		length = sysfs_emit(buf, "%d\n", READ_ONCE(display->panel->meizu_ofp_press) ? 1 : 0);
+	} else if (!strcmp(attr->attr.name, "fp_result")) {
+		length = sysfs_emit(buf, "%d\n", READ_ONCE(display->panel->meizu_fp_result));
+	} else if (!strcmp(attr->attr.name, "panel_status")) {
+		u32 power = 0;
+
+		display_get_power_status(&power);
+		length = sysfs_emit(buf, "%d\n",
+			(power && READ_ONCE(display->panel->panel_initialized)) ? 1 : 0);
 	} else {
 		length = sysfs_emit(buf, "read current dsi_cmd:\n\techo dump > dsi_cmd  - then you can find dsi cmd on kmsg\nset sence dsi cmd:\n  example hbm on:\n\techo qcom,mdss-dsi-hbm-on-command > dsi_cmd\n\techo [dsi cmd0] > dsi_cmd\n\techo [dsi cmd1] > dsi_cmd\n\techo [dsi cmdX] > dsi_cmd\n\techo flush > dsi_cmd\navailable dsi_cmd sences:\n");
 		for (i = 0; i < DSI_CMD_SET_MAX && length < PAGE_SIZE; i++)
@@ -266,6 +282,42 @@ static ssize_t meizu_factory_store(struct kobject *kobj,
 		factory->log_mask = value;
 		atomic_set(&meizu_dsi_log_mask, value);
 		pr_info("[LCD] DSI factory log mask=%d\n", value);
+	} else if (!strcmp(attr->attr.name, "hbm")) {
+		bool clocks;
+		u32 power = 0;
+
+		mutex_lock(&display->display_lock);
+		display_get_power_status(&power);
+		if (!power || !display->panel ||
+		    !display->panel->panel_initialized ||
+		    atomic_read(&display->panel->esd_recovery_pending)) {
+			if (value <= 0 && display->panel) {
+				mutex_lock(&display->panel->panel_lock);
+				display->panel->meizu_hbm_mode = 0;
+				mutex_unlock(&display->panel->panel_lock);
+			} else if (value > 0) {
+				rc = -EAGAIN;
+			}
+			mutex_unlock(&display->display_lock);
+			goto out_store;
+		}
+		clocks = display->config.panel_mode == DSI_OP_CMD_MODE && display->dsi_clk_handle;
+		if (clocks) {
+			rc = dsi_display_clk_ctrl(display->dsi_clk_handle, DSI_ALL_CLKS, DSI_CLK_ON);
+			if (rc) {
+				mutex_unlock(&display->display_lock);
+				goto out_store;
+			}
+		}
+		rc = dsi_panel_meizu_set_hbm(display->panel, value);
+		if (clocks)
+			dsi_display_clk_ctrl(display->dsi_clk_handle, DSI_ALL_CLKS, DSI_CLK_OFF);
+		mutex_unlock(&display->display_lock);
+	} else if (!strcmp(attr->attr.name, "ofp_press_status")) {
+		WRITE_ONCE(display->panel->meizu_ofp_press, !!value);
+		sysfs_notify(kobj, NULL, "ofp_press_status");
+	} else if (!strcmp(attr->attr.name, "fp_result")) {
+		WRITE_ONCE(display->panel->meizu_fp_result, value);
 	} else if (!display->drm_conn) rc = -EINVAL;
 	else if (!!value != display->panel->esd_config.esd_enabled) {
 		/* The existing connector helper owns work scheduling/cancellation.
@@ -276,6 +328,7 @@ static ssize_t meizu_factory_store(struct kobject *kobj,
 		WRITE_ONCE(display->panel->esd_config.esd_enabled, !!value);
 		atomic_set(&display->panel->esd_recovery_pending, !value);
 	}
+out_store:
 	mutex_unlock(&factory->lock);
 	return rc < 0 ? rc : count;
 }
@@ -288,10 +341,16 @@ MEIZU_PANEL_ATTRIBUTE(dsi_log_switch, meizu_factory_store);
 MEIZU_PANEL_ATTRIBUTE(esd_status, meizu_factory_store);
 MEIZU_PANEL_ATTRIBUTE(write_panel_reg, meizu_factory_store);
 MEIZU_PANEL_ATTRIBUTE(dsi_cmd, meizu_factory_store);
+static struct kobj_attribute meizu_attr_hbm = __ATTR(hbm, 0664, meizu_factory_show, meizu_factory_store);
+static struct kobj_attribute meizu_attr_ofp_press_status = __ATTR(ofp_press_status, 0664, meizu_factory_show, meizu_factory_store);
+static struct kobj_attribute meizu_attr_fp_result = __ATTR(fp_result, 0664, meizu_factory_show, meizu_factory_store);
+static struct kobj_attribute meizu_attr_panel_status = __ATTR(panel_status, 0444, meizu_factory_show, NULL);
 static struct attribute *meizu_factory_attrs[] = {
 	&meizu_attr_panel_info.attr, &meizu_attr_panel_pps.attr,
 	&meizu_attr_dsi_log_switch.attr, &meizu_attr_esd_status.attr,
-	&meizu_attr_write_panel_reg.attr, &meizu_attr_dsi_cmd.attr, NULL,
+	&meizu_attr_write_panel_reg.attr, &meizu_attr_dsi_cmd.attr,
+	&meizu_attr_hbm.attr, &meizu_attr_ofp_press_status.attr,
+	&meizu_attr_fp_result.attr, &meizu_attr_panel_status.attr, NULL,
 };
 static const struct attribute_group meizu_factory_group = { .attrs = meizu_factory_attrs };
 

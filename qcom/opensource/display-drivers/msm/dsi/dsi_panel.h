@@ -256,9 +256,13 @@ struct dsi_panel {
 	atomic_t esd_recovery_pending;
 
 	bool panel_initialized;
-	/* M2391 panel state. */
+	/* M2391/M2392 panel state. */
 	bool meizu_aod_active;
 	int meizu_last_aod_command;
+	u32 meizu_hbm_mode;
+	u32 meizu_saved_bl;
+	bool meizu_ofp_press;
+	int meizu_fp_result;
 	u32 meizu_adfr_fps;
 	bool meizu_adfr_auto;
 	bool te_using_watchdog_timer;
@@ -427,4 +431,5 @@ bool dsi_panel_is_m2392(struct dsi_panel *panel);
 bool dsi_panel_is_meizu(struct dsi_panel *panel);
 int dsi_panel_meizu_set_aod_light(struct dsi_panel *panel, int mode,
 		int *current_mode);
+int dsi_panel_meizu_set_hbm(struct dsi_panel *panel, int mode);
 #endif /* _DSI_PANEL_H_ */

@@ -197,6 +197,7 @@ void display_set_power_status(uint32_t enabled)
 	if (display && display->panel) {
 		mutex_lock(&display->panel->panel_lock);
 		display->panel->meizu_aod_active = false;
+		display->panel->meizu_hbm_mode = 0;
 		mutex_unlock(&display->panel->panel_lock);
 	}
 	mutex_unlock(&meizu_display_registry_lock);

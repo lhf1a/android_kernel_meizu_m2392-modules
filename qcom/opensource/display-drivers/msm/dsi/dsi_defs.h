@@ -321,6 +321,11 @@ enum dsi_cmd_set_type {
 	/* M2392 (NT37290_BOE) stock AOD brightness command sets. */
 	DSI_CMD_SET_M2392_AOD_LOW,
 	DSI_CMD_SET_M2392_AOD_HIGH,
+	/* M2392 (NT37290_BOE) stock Global HBM / AOD-HBM command sets. */
+	DSI_CMD_SET_M2392_HBM_ON,
+	DSI_CMD_SET_M2392_HBM_OFF,
+	DSI_CMD_SET_M2392_AOD_HBM,
+	DSI_CMD_SET_M2392_HBM_AOD,
 	DSI_CMD_SET_MAX
 };
 

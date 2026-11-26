@@ -262,8 +262,9 @@ static int brl_power_on(struct goodix_ts_core *cd, bool on)
 	int avdd_uv = REG_RESUME_MIN_VOLTAGE;
 
 #ifdef CONFIG_TOUCHSCREEN_GOODIX_BRL_MEIZU
-	/* The M2391 touch controller uses the 3.0 V setting of L9B. */
-	if (of_device_is_compatible(cd->bus->dev->of_node, "goodix,brl-d"))
+	/* M2391 uses 3.0 V (L9B), whereas M2392 uses fixed 3.2 V (L14B). */
+	if (of_device_is_compatible(cd->bus->dev->of_node, "goodix,brl-d") &&
+	    cd->avdd && regulator_is_supported_voltage(cd->avdd, 3000000, 3000000) > 0)
 		avdd_uv = 3000000;
 #endif
 
@@ -1311,17 +1312,24 @@ static int brld_get_framedata(struct goodix_ts_core *cd,
 	int ret;
 	unsigned char val;
 	int retry = 20;
-	struct frame_head *frame_head;
-	unsigned char frame_buf[GOODIX_MAX_FRAMEDATA_LEN];
+	unsigned char *frame_buf;
 	unsigned char *cur_ptr;
 	unsigned int flag_addr = cd->ic_info.misc.frame_data_addr;
+	int tx = cd->ic_info.parm.drv_num;
+	int rx = cd->ic_info.parm.sen_num;
+	size_t data_bytes = (size_t)tx * rx * 2;
+	size_t offset;
+
+	frame_buf = kzalloc(GOODIX_MAX_FRAMEDATA_LEN, GFP_KERNEL);
+	if (!frame_buf)
+		return -ENOMEM;
 
 	/* clean touch event flag */
 	val = 0;
 	ret = brl_write(cd, flag_addr, &val, 1);
 	if (ret < 0) {
 		ts_err("clean touch event failed, exit!");
-		return ret;
+		goto out;
 	}
 
 	while (retry--) {
@@ -1332,35 +1340,37 @@ static int brld_get_framedata(struct goodix_ts_core *cd,
 	}
 	if (retry < 0) {
 		ts_err("framedata is not ready val:0x%02x, exit!", val);
-		return -EINVAL;
+		ret = -EINVAL;
+		goto out;
 	}
 
 	ret = brl_read(cd, flag_addr, frame_buf, GOODIX_MAX_FRAMEDATA_LEN);
 	if (ret < 0) {
 		ts_err("read frame data failed");
-		return ret;
+		goto out;
 	}
 
 	if (checksum_cmp(frame_buf, cd->ic_info.misc.frame_data_head_len,
 			CHECKSUM_MODE_U8_LE)) {
 		ts_err("frame head checksum error");
-		return -EINVAL;
+		ret = -EINVAL;
+		goto out;
 	}
 
-	frame_head = (struct frame_head *)frame_buf;
-	if (checksum_cmp(frame_buf, frame_head->cur_frame_len,
-			CHECKSUM_MODE_U16_LE)) {
-		ts_err("frame body checksum error");
-		return -EINVAL;
+	offset = cd->ic_info.misc.frame_data_head_len +
+		 cd->ic_info.misc.fw_attr_len +
+		 cd->ic_info.misc.fw_log_len + 8;
+	if (offset + data_bytes > GOODIX_MAX_FRAMEDATA_LEN) {
+		ts_err("frame data length overflow (%zu + %zu)", offset, data_bytes);
+		ret = -EINVAL;
+		goto out;
 	}
-	cur_ptr = frame_buf;
-	cur_ptr += cd->ic_info.misc.frame_data_head_len;
-	cur_ptr += cd->ic_info.misc.fw_attr_len;
-	cur_ptr += cd->ic_info.misc.fw_log_len;
-	memcpy((u8 *)(info->buff + info->used_size), cur_ptr + 8,
-			cd->ic_info.misc.mutual_struct_len - 8);
-
-	return 0;
+	cur_ptr = frame_buf + offset;
+	memcpy((u8 *)(info->buff + info->used_size), cur_ptr, data_bytes);
+	ret = 0;
+out:
+	kfree(frame_buf);
+	return ret;
 }
 
 static int brld_get_cap_data(struct goodix_ts_core *cd,

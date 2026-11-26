@@ -28,8 +28,7 @@ struct goodix_meizu {
 	bool lp_pressed;
 	bool fod_active;
 	bool lp_origin;
-	u8 report_frames;
-	u8 single_frames;
+	u8 drop_frames;
 	bool stopping;
 	bool wake_enabled;
 	bool game_mode;
@@ -81,6 +80,7 @@ static int meizu_charge(struct goodix_ts_core *cd, unsigned int mode)
 		{ 0, 0, 5, 0xc6, 0, 0xcb, 0 },
 	};
 	unsigned int index;
+	int ret;
 
 	switch (mode) {
 	case 1: index = 0; break;
@@ -89,7 +89,9 @@ static int meizu_charge(struct goodix_ts_core *cd, unsigned int mode)
 	case 20: index = 3; break;
 	default: return 0; /* OEM ignores undefined modes. */
 	}
-	return meizu_write(cd, commands[index], 7, true);
+	ret = meizu_write(cd, commands[index], 7, true);
+	dev_info(&cd->pdev->dev, "meizu charge mode=%u ret=%d\n", mode, ret);
+	return ret;
 }
 
 static void meizu_charge_work(struct work_struct *work)
@@ -117,7 +119,7 @@ static int meizu_power_event(struct notifier_block *nb, unsigned long event, voi
 	struct goodix_meizu *mz = container_of(nb, struct goodix_meizu, power_notifier);
 	static const unsigned int modes[] = { 1, 10, 2, 20 };
 
-	if (event >= ARRAY_SIZE(modes) || mz->cd->init_stage < CORE_INIT_STAGE2)
+	if (event >= ARRAY_SIZE(modes) || mz->cd->init_stage < CORE_INIT_STAGE1)
 		return NOTIFY_DONE;
 	mutex_lock(&mz->state_lock);
 	if (!mz->stopping) {
@@ -267,25 +269,26 @@ void goodix_meizu_normal_event(struct goodix_ts_core *cd,
 			input_report_abs(input, ABS_MT_POSITION_Y, y);
 			input_report_abs(input, ABS_MT_TOUCH_MAJOR, touch->coords[i].w);
 		}
-		/* Exact byte counters at OEM core offsets1672/1674/1675. BTN_TOUCH
-		 * is emitted only in frames9/10 with no active LP fingerprint; its
-		 * counter then decrements before processing the current FOD edge.
+		/* Match stock m2392 goodix_ts_threadirq_func: emit BTN_TOUCH and
+		 * input_sync on every normal frame unless LP FOD is active or a
+		 * post-LP-FOD-up drop window is draining.
 		 */
-		if (!mz->fod_active && (mz->report_frames == 9 || mz->report_frames == 10)) {
-			input_report_key(input, BTN_TOUCH, touch->touch_num != 0);
-			input_sync(input);
-			mz->report_frames--;
-		} else if (mz->report_frames >= 11) {
-			mz->report_frames--;
+		if (!mz->fod_active) {
+			if (mz->drop_frames) {
+				mz->drop_frames--;
+			} else {
+				input_report_key(input, BTN_TOUCH, touch->touch_num != 0);
+				input_sync(input);
+			}
 		}
-		/* Original core .text 0x2d1c,0x30f0,0x3158: the header bit is
-		 * authoritative; normal DOWN is suppressed while LP FOD is active.
-		 */
+		if (touch->touch_num == 0 && mz->drop_frames >= 4)
+			mz->drop_frames = 1;
 		if (pressed && !mz->normal_pressed && !mz->fod_active) {
 			mz_gesture_report(cd->input_dev, 0x272, 1);
 			input_sync(input);
 			mz->normal_pressed = true;
 			mz->lp_origin = false;
+			mz->drop_frames = 0;
 			mod_delayed_work(system_wq, &mz->force_release,
 					msecs_to_jiffies(3000));
 		} else if (!pressed && mz->normal_pressed) {
@@ -293,14 +296,10 @@ void goodix_meizu_normal_event(struct goodix_ts_core *cd,
 			input_sync(input);
 			mz->normal_pressed = false;
 			mz->fod_active = false;
-			mz->single_frames = 0;
-			mz->report_frames = mz->lp_origin ? 0 : 9;
+			mz->drop_frames = mz->lp_origin ? 5 : 0;
+			mz->lp_origin = false;
 			cancel_delayed_work(&mz->force_release);
 		}
-		if (touch->touch_num == 1)
-			mz->single_frames++;
-		mz->report_frames = ((u8)(mz->report_frames + 1) < 4 &&
-				!mz->single_frames) ? 8 : mz->report_frames + 1;
 		mutex_unlock(&input->mutex);
 	}
 	mutex_unlock(&mz->state_lock);
@@ -323,14 +322,14 @@ void goodix_meizu_lp_event(struct goodix_ts_core *cd,
 				get_unaligned_le16(event->gesture_data));
 		input_report_abs(cd->input_dev, ABS_MT_POSITION_Y,
 				get_unaligned_le16(event->gesture_data + 2));
-		input_report_abs(cd->input_dev, ABS_MT_WIDTH_MAJOR, event->gesture_data[4]);
+		input_report_abs(cd->input_dev, ABS_MT_TOUCH_MAJOR, event->gesture_data[4]);
 		input_sync(cd->input_dev);
 		if (!mz->lp_pressed && !mz->fod_active) {
 			mz_gesture_report(cd->input_dev, 0x272, 1);
 			mz->lp_pressed = true;
 			mz->fod_active = true;
 			mz->lp_origin = true;
-			mz->report_frames = 0;
+			mz->drop_frames = 0;
 			mod_delayed_work(system_wq, &mz->force_release,
 					msecs_to_jiffies(3000));
 		}
@@ -341,7 +340,7 @@ void goodix_meizu_lp_event(struct goodix_ts_core *cd,
 			mz->lp_pressed = false;
 			mz->fod_active = false;
 			mz->lp_origin = false;
-			mz->report_frames = 10;
+			mz->drop_frames = 0;
 			cancel_delayed_work(&mz->force_release);
 		}
 		break;
@@ -479,7 +478,7 @@ static ssize_t charge_enable_node_store(struct device *dev,
 	 * even its wire-off checksum differs from goodix_charge_function.
 	 */
 	static const u8 commands[4][7] = {
-		{ 0, 0, 5, 0xaf, 0, 0xb5, 0 },
+		{ 0, 0, 5, 0xaf, 0, 0xb4, 0 },
 		{ 0, 0, 5, 0xaf, 1, 0xb5, 0 },
 		{ 0, 0, 5, 0xc6, 0, 0xcb, 0 },
 		{ 0, 0, 5, 0xc6, 1, 0xcc, 0 },

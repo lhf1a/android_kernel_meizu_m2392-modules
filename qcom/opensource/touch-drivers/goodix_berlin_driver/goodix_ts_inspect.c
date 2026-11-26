@@ -1446,12 +1446,11 @@ static int goodix_cap_test_finish(struct goodix_ts_test *ts_test)
 
 static int goodix_cache_rawdata(struct goodix_ts_test *ts_test)
 {
-	int ret;
+	int ret = 0;
 	int i;
 	int retry;
 	u8 val;
-	unsigned char frame_buf[GOODIX_MAX_FRAMEDATA_LEN];
-	struct frame_head *frame_head;
+	unsigned char *frame_buf = NULL;
 	struct goodix_ts_core *cd = ts_test->ts;
 	unsigned char *cur_ptr;
 	u32 sen_num = ts_test->test_params.sen_num;
@@ -1460,15 +1459,20 @@ static int goodix_cache_rawdata(struct goodix_ts_test *ts_test)
 	u32 data_addr = ts_test->test_params.rawdata_addr;
 	u32 flag_addr = ts_test->ts->ic_info.misc.touch_data_addr;
 
-	if (ts_test->ts->bus->ic_type == IC_TYPE_BERLIN_D)
+	if (ts_test->ts->bus->ic_type == IC_TYPE_BERLIN_D) {
 		flag_addr = ts_test->ts->ic_info.misc.frame_data_addr;
+		frame_buf = kzalloc(GOODIX_MAX_FRAMEDATA_LEN, GFP_KERNEL);
+		if (!frame_buf)
+			return -ENOMEM;
+	}
 
 	for (i = 0; i < TOTAL_FRAME_NUM; i++) {
 		val = 0;
 		ret = ts_test_write(ts_test, flag_addr, &val, 1);
 		if (ret < 0) {
 			ts_err("clean touch event failed, exit");
-			return -EAGAIN;
+			ret = -EAGAIN;
+			goto out;
 		}
 		retry = 20;
 		while (retry--) {
@@ -1479,41 +1483,46 @@ static int goodix_cache_rawdata(struct goodix_ts_test *ts_test)
 		}
 		if (retry < 0) {
 			ts_err("rawdata is not ready val:0x%02x i:%d, exit", val, i);
-			return -EAGAIN;
+			ret = -EAGAIN;
+			goto out;
 		}
 
 		if (cd->bus->ic_type == IC_TYPE_BERLIN_D) {
-			ret = ts_test_read(ts_test, flag_addr, frame_buf, sizeof(frame_buf));
+			size_t offset = cd->ic_info.misc.frame_data_head_len +
+					cd->ic_info.misc.fw_attr_len +
+					cd->ic_info.misc.fw_log_len + 8;
+			size_t copy_bytes = data_size * sizeof(s16);
+
+			ret = ts_test_read(ts_test, flag_addr, frame_buf,
+					   GOODIX_MAX_FRAMEDATA_LEN);
 			if (ret < 0)
-				return ret;
+				goto out;
 			if (checksum_cmp(frame_buf,
 				cd->ic_info.misc.frame_data_head_len, CHECKSUM_MODE_U8_LE)) {
 				ts_err("frame head checksum error");
-				return -EINVAL; 
+				ret = -EINVAL;
+				goto out;
 			}
-			frame_head = (struct frame_head *)frame_buf;
-			if (checksum_cmp(frame_buf,
-				frame_head->cur_frame_len, CHECKSUM_MODE_U16_LE)) {
-				ts_err("frame body checksum error");
-				return -EINVAL;
+			if (offset + copy_bytes > GOODIX_MAX_FRAMEDATA_LEN) {
+				ts_err("frame data length overflow");
+				ret = -EINVAL;
+				goto out;
 			}
-			cur_ptr = frame_buf;
-			cur_ptr += cd->ic_info.misc.frame_data_head_len;
-			cur_ptr += cd->ic_info.misc.fw_attr_len;
-			cur_ptr += cd->ic_info.misc.fw_log_len;
-			memcpy((u8 *)ts_test->rawdata[i].data, cur_ptr + 8,
-					cd->ic_info.misc.mutual_struct_len - 8);
+			cur_ptr = frame_buf + offset;
+			memcpy((u8 *)ts_test->rawdata[i].data, cur_ptr, copy_bytes);
 		} else {
 			ret = ts_test_read(ts_test, data_addr,
 				(u8 *)ts_test->rawdata[i].data, data_size * sizeof(s16));
 			if (ret < 0)
-				return ret;
+				goto out;
 		}
 
 		ts_test->rawdata[i].size = data_size;
 		goodix_rotate_abcd2cbad(drv_num, sen_num, ts_test->rawdata[i].data);
 	}
 
+out:
+	kfree(frame_buf);
 	return ret;
 }
 
@@ -1573,33 +1582,39 @@ static int goodix_cache_self_rawdata(struct goodix_ts_test *ts_test)
 	u32 data_size = sen_num + drv_num;
 	u32 data_addr = ts_test->test_params.self_rawdata_addr;
 	u32 flag_addr = ts_test->ts->ic_info.misc.frame_data_addr;
-	struct frame_head *frame_head;
 	struct goodix_ts_core *cd = ts_test->ts;
-	unsigned char frame_buf[GOODIX_MAX_FRAMEDATA_LEN];
+	unsigned char *frame_buf = NULL;
 	unsigned char *cur_ptr;
 
 	if (cd->bus->ic_type == IC_TYPE_BERLIN_D) {
-		ret = ts_test_read(ts_test, flag_addr, frame_buf, sizeof(frame_buf));
+		size_t offset = cd->ic_info.misc.frame_data_head_len +
+				cd->ic_info.misc.fw_attr_len +
+				cd->ic_info.misc.fw_log_len +
+				cd->ic_info.misc.mutual_struct_len + 10;
+		size_t copy_bytes = data_size * sizeof(s16);
+
+		frame_buf = kzalloc(GOODIX_MAX_FRAMEDATA_LEN, GFP_KERNEL);
+		if (!frame_buf)
+			return -ENOMEM;
+
+		ret = ts_test_read(ts_test, flag_addr, frame_buf,
+				   GOODIX_MAX_FRAMEDATA_LEN);
 		if (ret < 0)
-			return ret;
+			goto out;
 
 		if (checksum_cmp(frame_buf,
 			cd->ic_info.misc.frame_data_head_len, CHECKSUM_MODE_U8_LE)) {
 			ts_err("frame head checksum error");
-			return -EINVAL;
+			ret = -EINVAL;
+			goto out;
 		}
-		frame_head = (struct frame_head *)frame_buf;
-		if (checksum_cmp(frame_buf, frame_head->cur_frame_len, CHECKSUM_MODE_U16_LE)) {
-			ts_err("frame body checksum error");
-			return -EINVAL;
+		if (offset + copy_bytes > GOODIX_MAX_FRAMEDATA_LEN) {
+			ts_err("self frame data length overflow");
+			ret = -EINVAL;
+			goto out;
 		}
-		cur_ptr = frame_buf;
-		cur_ptr += cd->ic_info.misc.frame_data_head_len;
-		cur_ptr += cd->ic_info.misc.fw_attr_len;
-		cur_ptr += cd->ic_info.misc.fw_log_len;
-		cur_ptr += cd->ic_info.misc.mutual_struct_len;
-		memcpy((u8 *)ts_test->self_rawdata.data, cur_ptr + 10,
-				cd->ic_info.misc.self_struct_len - 10);
+		cur_ptr = frame_buf + offset;
+		memcpy((u8 *)ts_test->self_rawdata.data, cur_ptr, copy_bytes);
 	} else {
 		ret = ts_test_read(ts_test, data_addr,
 				(u8 *)ts_test->self_rawdata.data,
@@ -1609,19 +1624,20 @@ static int goodix_cache_self_rawdata(struct goodix_ts_test *ts_test)
 	}
 	ts_test->self_rawdata.size = data_size;
 
+out:
+	kfree(frame_buf);
 	return ret;
 }
 
 static int goodix_cache_noisedata(struct goodix_ts_test *ts_test)
 {
-	int ret;
+	int ret = 0;
 	int i;
 	int cnt;
 	int retry;
 	u8 val;
-	unsigned char frame_buf[GOODIX_MAX_FRAMEDATA_LEN];
+	unsigned char *frame_buf = NULL;
 	unsigned char *cur_ptr;
-	struct frame_head *frame_head;
 	struct goodix_ts_cmd temp_cmd;
 	struct goodix_ts_core *cd = ts_test->ts;
 	u32 sen_num = ts_test->test_params.sen_num;
@@ -1640,6 +1656,9 @@ static int goodix_cache_noisedata(struct goodix_ts_test *ts_test)
 			ts_err("switch diffdata mode failed, exit!");
 			return ret;
 		}
+		frame_buf = kzalloc(GOODIX_MAX_FRAMEDATA_LEN, GFP_KERNEL);
+		if (!frame_buf)
+			return -ENOMEM;
 	}
 
 	for (cnt = 0; cnt < NOISEDATA_TEST_TIMES; cnt++) {
@@ -1647,7 +1666,8 @@ static int goodix_cache_noisedata(struct goodix_ts_test *ts_test)
 		ret = ts_test_write(ts_test, flag_addr, &val, 1);
 		if (ret < 0) {
 			ts_err("clean touch event failed, exit");
-			return -EAGAIN;
+			ret = -EAGAIN;
+			goto out;
 		}
 		retry = 20;
 		while (retry--) {
@@ -1658,37 +1678,39 @@ static int goodix_cache_noisedata(struct goodix_ts_test *ts_test)
 		}
 		if (retry < 0) {
 			ts_err("noisedata is not ready val:0x%02x i:%d, exit", val, cnt);
-			return -EAGAIN;
+			ret = -EAGAIN;
+			goto out;
 		}
 
 		if (cd->bus->ic_type == IC_TYPE_BERLIN_D) {
-			ret = ts_test_read(ts_test, flag_addr, frame_buf, sizeof(frame_buf));
+			size_t offset = cd->ic_info.misc.frame_data_head_len +
+					cd->ic_info.misc.fw_attr_len +
+					cd->ic_info.misc.fw_log_len + 8;
+			size_t copy_bytes = data_size * sizeof(s16);
+
+			ret = ts_test_read(ts_test, flag_addr, frame_buf,
+					   GOODIX_MAX_FRAMEDATA_LEN);
 			if (ret < 0)
-				return ret;
+				goto out;
 			if (checksum_cmp(frame_buf,
 					cd->ic_info.misc.frame_data_head_len,
 					CHECKSUM_MODE_U8_LE)) {
 				ts_err("frame head checksum error");
-				return -EINVAL; 
+				ret = -EINVAL;
+				goto out;
 			}
-			frame_head = (struct frame_head *)frame_buf;
-			if (checksum_cmp(frame_buf,
-					frame_head->cur_frame_len,
-					CHECKSUM_MODE_U16_LE)) {
-				ts_err("frame body checksum error");
-				return -EINVAL;
+			if (offset + copy_bytes > GOODIX_MAX_FRAMEDATA_LEN) {
+				ts_err("noise frame data length overflow");
+				ret = -EINVAL;
+				goto out;
 			}
-			cur_ptr = frame_buf;
-			cur_ptr += cd->ic_info.misc.frame_data_head_len;
-			cur_ptr += cd->ic_info.misc.fw_attr_len;
-			cur_ptr += cd->ic_info.misc.fw_log_len;
-			memcpy((u8 *)ts_test->noisedata[cnt].data, cur_ptr + 8,
-					cd->ic_info.misc.mutual_struct_len - 8);
+			cur_ptr = frame_buf + offset;
+			memcpy((u8 *)ts_test->noisedata[cnt].data, cur_ptr, copy_bytes);
 		} else {
 			ret = ts_test_read(ts_test, data_addr,
 				(u8 *)ts_test->noisedata[cnt].data, data_size * sizeof(s16));
 			if (ret < 0)
-				return ret;
+				goto out;
 		}
 
 		ts_test->noisedata[cnt].size = data_size;
@@ -1697,6 +1719,8 @@ static int goodix_cache_noisedata(struct goodix_ts_test *ts_test)
 			ts_test->noisedata[cnt].data[i] = ABS(ts_test->noisedata[cnt].data[i]);
 	}
 
+out:
+	kfree(frame_buf);
 	return ret;
 }
 
@@ -1709,32 +1733,38 @@ static int goodix_cache_self_noisedata(struct goodix_ts_test *ts_test)
 	u32 data_size = sen_num + drv_num;
 	u32 data_addr = ts_test->test_params.self_noisedata_addr;
 	u32 flag_addr = ts_test->ts->ic_info.misc.frame_data_addr;
-	struct frame_head *frame_head;
 	struct goodix_ts_core *cd = ts_test->ts;
-	unsigned char frame_buf[GOODIX_MAX_FRAMEDATA_LEN];
+	unsigned char *frame_buf = NULL;
 	unsigned char *cur_ptr;
 
 	if (cd->bus->ic_type == IC_TYPE_BERLIN_D) {
-		ret = ts_test_read(ts_test, flag_addr, frame_buf, sizeof(frame_buf));
+		size_t offset = cd->ic_info.misc.frame_data_head_len +
+				cd->ic_info.misc.fw_attr_len +
+				cd->ic_info.misc.fw_log_len +
+				cd->ic_info.misc.mutual_struct_len + 10;
+		size_t copy_bytes = data_size * sizeof(s16);
+
+		frame_buf = kzalloc(GOODIX_MAX_FRAMEDATA_LEN, GFP_KERNEL);
+		if (!frame_buf)
+			return -ENOMEM;
+
+		ret = ts_test_read(ts_test, flag_addr, frame_buf,
+				   GOODIX_MAX_FRAMEDATA_LEN);
 		if (ret < 0)
-			return ret;
+			goto out;
 		if (checksum_cmp(frame_buf,
 			cd->ic_info.misc.frame_data_head_len, CHECKSUM_MODE_U8_LE)) {
 			ts_err("frame head checksum error");
-			return -EINVAL;
+			ret = -EINVAL;
+			goto out;
 		}
-		frame_head = (struct frame_head *)frame_buf;
-		if (checksum_cmp(frame_buf, frame_head->cur_frame_len, CHECKSUM_MODE_U16_LE)) {
-			ts_err("frame body checksum error");
-			return -EINVAL;
+		if (offset + copy_bytes > GOODIX_MAX_FRAMEDATA_LEN) {
+			ts_err("self noise frame data length overflow");
+			ret = -EINVAL;
+			goto out;
 		}
-		cur_ptr = frame_buf;
-		cur_ptr += cd->ic_info.misc.frame_data_head_len;
-		cur_ptr += cd->ic_info.misc.fw_attr_len;
-		cur_ptr += cd->ic_info.misc.fw_log_len;
-		cur_ptr += cd->ic_info.misc.mutual_struct_len;
-		memcpy((u8 *)ts_test->self_noisedata.data, cur_ptr + 10,
-				cd->ic_info.misc.self_struct_len - 10);
+		cur_ptr = frame_buf + offset;
+		memcpy((u8 *)ts_test->self_noisedata.data, cur_ptr, copy_bytes);
 	} else {
 		ret = ts_test_read(ts_test, data_addr,
 			(u8 *)ts_test->self_noisedata.data, data_size * sizeof(s16));
@@ -1746,6 +1776,8 @@ static int goodix_cache_self_noisedata(struct goodix_ts_test *ts_test)
 	for (i = 0; i < data_size; i++)
 		ts_test->self_noisedata.data[i] = ABS(ts_test->self_noisedata.data[i]);
 
+out:
+	kfree(frame_buf);
 	return ret;
 }
 

@@ -949,6 +949,10 @@ static int goodix_fw_update_proc(struct fw_update_ctrl *fwu_ctrl)
 
 	if (!(fwu_ctrl->mode & UPDATE_MODE_FORCE)) {
 		ret = goodix_fw_version_compare(fwu_ctrl);
+		if (ret == COMPARE_EQUAL) {
+			ts_info("firmware version equal, skip update");
+			return 0;
+		}
 		ts_info("need to upgrade");
 	}
 

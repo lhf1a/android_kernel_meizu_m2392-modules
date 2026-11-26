@@ -14,6 +14,8 @@
 #include <linux/ratelimit.h>
 #include <linux/slab.h>
 #include <linux/fs.h>
+#include <linux/platform_device.h>
+#include <linux/rcupdate.h>
 #include <sound/pcm.h>
 #include <sound/pcm_params.h>
 #include <sound/soc.h>
@@ -31,6 +33,7 @@
 
 struct class *btfm_slim_class;
 static int btfm_slim_major;
+static struct platform_device *btfm_codec_pdev;
 
 struct btfmslim *btfm_slim_drv_data;
 
@@ -598,36 +601,38 @@ static int btfm_slim_status(struct slim_device *sdev,
 				enum slim_device_status status)
 {
 	int ret = 0;
+#if !IS_ENABLED(CONFIG_BTFM_SLIM)
 	struct device *dev = &sdev->dev;
-	struct btfmslim *btfm_slim;
-	btfm_slim = dev_get_drvdata(dev);
+	struct btfmslim *btfm_slim = dev_get_drvdata(dev);
 
-#if IS_ENABLED(CONFIG_BTFM_SLIM)
-	if (!is_registered) {
-		ret = btfm_slim_register_codec(btfm_slim);
-	}
-#else
 	if (!is_registered) {
 		btfm_slim_get_hwep_details(sdev, btfm_slim);
 		ret = btfm_slim_register_hw_ep(btfm_slim);
+		if (!ret)
+			is_registered = true;
+		else
+			BTFMSLIM_ERR("error, registering slimbus codec failed");
 	}
+#else
+	/* Codec is registered once on persistent btfm_codec_pdev to avoid SSR deadlock */
+	(void)sdev;
+	(void)status;
 #endif
-	if (!ret)
-		is_registered = true;
-	else
-		BTFMSLIM_ERR("error, registering slimbus codec failed");
-
 	return ret;
 }
 
 static long btfm_slim_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 {
 	int ret = 0;
+	struct btfmslim *drv = READ_ONCE(btfm_slim_drv_data);
+
+	if (!drv)
+		return -ENODEV;
 
 	switch (cmd) {
 	case BT_CMD_SLIM_TEST:
 		BTFMSLIM_INFO("cmd BT_CMD_SLIM_TEST, call btfm_slim_hw_init");
-		ret = btfm_slim_hw_init(btfm_slim_drv_data);
+		ret = btfm_slim_hw_init(drv);
 		break;
 	}
 	return ret;
@@ -647,11 +652,7 @@ static int btfm_slim_probe(struct slim_device *slim)
 	/*this as true during the probe then slimbus won't check for logical address*/
 	slim->is_laddr_valid = true;
 
-	dev_set_name(&slim->dev, "%s", BTFMSLIM_DEV_NAME);
-	pr_info("%s: name = %s\n", __func__, dev_name(&slim->dev));
-
 	BTFMSLIM_DBG("");
-	BTFMSLIM_ERR("is_laddr_valid is true");
 	if (!slim->ctrl)
 		return -EINVAL;
 
@@ -678,49 +679,15 @@ static int btfm_slim_probe(struct slim_device *slim)
 	btfm_slim->dev = &slim->dev;
 	ret = btpower_register_slimdev(&slim->dev);
 	if (ret < 0) {
-#if IS_ENABLED(CONFIG_BTFM_SLIM)
-		btfm_slim_unregister_codec(&slim->dev);
-#else
-		btfm_slim_unregister_hwep();
-#endif
 		ret = -EPROBE_DEFER;
 		goto dealloc;
 	}
 
-	btfm_slim_drv_data = btfm_slim;
-	btfm_slim_major = register_chrdev(0, "btfm_slim", &bt_dev_fops);
-	if (btfm_slim_major < 0) {
-		BTFMSLIM_ERR("%s: failed to allocate char dev\n", __func__);
-		ret = -1;
-		goto register_err;
-	}
+	WRITE_ONCE(btfm_slim_drv_data, btfm_slim);
+	return 0;
 
-	btfm_slim_class = class_create("btfmslim-dev");
-	if (IS_ERR(btfm_slim_class)) {
-		BTFMSLIM_ERR("%s: coudn't create class\n", __func__);
-		ret = -1;
-		goto class_err;
-	}
-
-	if (device_create(btfm_slim_class, NULL, MKDEV(btfm_slim_major, 0),
-		NULL, "btfmslim") == NULL) {
-		BTFMSLIM_ERR("%s: failed to allocate char dev\n", __func__);
-		ret = -1;
-		goto device_err;
-	}
-	return ret;
-
-device_err:
-	class_destroy(btfm_slim_class);
-class_err:
-	unregister_chrdev(btfm_slim_major, "btfm_slim");
-register_err:
-#if IS_ENABLED(CONFIG_BTFM_SLIM)
-	btfm_slim_unregister_codec(&slim->dev);
-#else
-		btfm_slim_unregister_hwep();
-#endif
 dealloc:
+	dev_set_drvdata(&slim->dev, NULL);
 	mutex_destroy(&btfm_slim->io_lock);
 	mutex_destroy(&btfm_slim->xfer_lock);
 	kfree(btfm_slim);
@@ -731,11 +698,17 @@ static void btfm_slim_remove(struct slim_device *slim)
 {
 	struct device *dev = &slim->dev;
 	struct btfmslim *btfm_slim = dev_get_drvdata(dev);
+
 	BTFMSLIM_DBG("");
-	mutex_destroy(&btfm_slim->io_lock);
-	mutex_destroy(&btfm_slim->xfer_lock);
-	snd_soc_unregister_component(&slim->dev);
-	kfree(btfm_slim);
+	if (READ_ONCE(btfm_slim_drv_data) == btfm_slim)
+		WRITE_ONCE(btfm_slim_drv_data, NULL);
+	synchronize_rcu();
+	dev_set_drvdata(dev, NULL);
+	if (btfm_slim) {
+		mutex_destroy(&btfm_slim->io_lock);
+		mutex_destroy(&btfm_slim->xfer_lock);
+		kfree(btfm_slim);
+	}
 }
 
 static const struct slim_device_id btfm_slim_id[] = {
@@ -767,6 +740,121 @@ static struct slim_driver btfm_slim_driver = {
 	.id_table = btfm_slim_id
 };
 
-module_slim_driver(btfm_slim_driver);
+#if IS_ENABLED(CONFIG_BTFM_SLIM)
+static int btfm_codec_pdev_probe(struct platform_device *pdev)
+{
+	int ret = btfm_slim_register_codec_dev(&pdev->dev);
+
+	if (!ret)
+		is_registered = true;
+	return ret;
+}
+
+static void btfm_codec_pdev_remove(struct platform_device *pdev)
+{
+	if (is_registered) {
+		btfm_slim_unregister_codec(&pdev->dev);
+		is_registered = false;
+	}
+}
+
+static struct platform_driver btfm_codec_pdrv = {
+	.driver = {
+		.name = BTFMSLIM_DEV_NAME,
+		.owner = THIS_MODULE,
+	},
+	.probe = btfm_codec_pdev_probe,
+	.remove = btfm_codec_pdev_remove,
+};
+#endif
+
+static int __init btfm_slim_module_init(void)
+{
+	int ret;
+
+	btfm_slim_major = register_chrdev(0, "btfm_slim", &bt_dev_fops);
+	if (btfm_slim_major < 0) {
+		BTFMSLIM_ERR("%s: failed to allocate char dev\n", __func__);
+		return btfm_slim_major;
+	}
+
+	btfm_slim_class = class_create("btfmslim-dev");
+	if (IS_ERR(btfm_slim_class)) {
+		ret = PTR_ERR(btfm_slim_class);
+		BTFMSLIM_ERR("%s: couldn't create class\n", __func__);
+		goto err_chrdev;
+	}
+
+	if (IS_ERR(device_create(btfm_slim_class, NULL, MKDEV(btfm_slim_major, 0),
+				 NULL, "btfmslim"))) {
+		BTFMSLIM_ERR("%s: failed to create btfmslim device\n", __func__);
+		ret = -ENOMEM;
+		goto err_class;
+	}
+
+#if IS_ENABLED(CONFIG_BTFM_SLIM)
+	ret = platform_driver_register(&btfm_codec_pdrv);
+	if (ret)
+		goto err_device;
+
+	btfm_codec_pdev = platform_device_register_simple(BTFMSLIM_DEV_NAME,
+							  PLATFORM_DEVID_NONE,
+							  NULL, 0);
+	if (IS_ERR(btfm_codec_pdev)) {
+		ret = PTR_ERR(btfm_codec_pdev);
+		btfm_codec_pdev = NULL;
+		goto err_pdrv;
+	}
+#endif
+
+	ret = slim_driver_register(&btfm_slim_driver);
+	if (ret)
+		goto err_codec;
+
+	return 0;
+
+err_codec:
+#if IS_ENABLED(CONFIG_BTFM_SLIM)
+	if (btfm_codec_pdev) {
+		platform_device_unregister(btfm_codec_pdev);
+		btfm_codec_pdev = NULL;
+	}
+err_pdrv:
+	platform_driver_unregister(&btfm_codec_pdrv);
+err_device:
+#endif
+	device_destroy(btfm_slim_class, MKDEV(btfm_slim_major, 0));
+err_class:
+	class_destroy(btfm_slim_class);
+	btfm_slim_class = NULL;
+err_chrdev:
+	unregister_chrdev(btfm_slim_major, "btfm_slim");
+	btfm_slim_major = 0;
+	return ret;
+}
+
+static void __exit btfm_slim_module_exit(void)
+{
+	slim_driver_unregister(&btfm_slim_driver);
+#if IS_ENABLED(CONFIG_BTFM_SLIM)
+	if (btfm_codec_pdev) {
+		platform_device_unregister(btfm_codec_pdev);
+		btfm_codec_pdev = NULL;
+	}
+	platform_driver_unregister(&btfm_codec_pdrv);
+#endif
+	if (btfm_slim_class) {
+		device_destroy(btfm_slim_class, MKDEV(btfm_slim_major, 0));
+		class_destroy(btfm_slim_class);
+		btfm_slim_class = NULL;
+	}
+	if (btfm_slim_major > 0) {
+		unregister_chrdev(btfm_slim_major, "btfm_slim");
+		btfm_slim_major = 0;
+	}
+}
+
+module_init(btfm_slim_module_init);
+module_exit(btfm_slim_module_exit);
 MODULE_LICENSE("GPL v2");
 MODULE_DESCRIPTION("BTFM Slimbus Slave driver");

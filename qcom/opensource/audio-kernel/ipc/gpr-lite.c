@@ -367,6 +367,9 @@ static void gpr_notifier_register(struct work_struct *work)
 
 static int gpr_remove_device(struct device *dev, void *unused)
 {
+	/* Skip non-GPR child devices such as the wakeup_source sysfs device. */
+	if (dev->bus != &gprbus)
+		return 0;
 	device_unregister(dev);
 	return 0;
 }

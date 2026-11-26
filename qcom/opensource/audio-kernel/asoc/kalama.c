@@ -1001,6 +1001,30 @@ static struct snd_soc_dai_link iot_vc_dai_links[] = {
  * Senary	- lpi_i2s2
  * ------------------------------------
  */
+static struct snd_soc_dai_link msm_sec_mi2s_default_dai_links[] = {
+	{
+		.name = LPASS_BE_SEC_MI2S_RX,
+		.stream_name = LPASS_BE_SEC_MI2S_RX,
+		.playback_only = 1,
+		.trigger = {SND_SOC_DPCM_TRIGGER_POST,
+			SND_SOC_DPCM_TRIGGER_POST},
+		.ops = &msm_common_be_ops,
+		.ignore_suspend = 1,
+		.ignore_pmdown_time = 1,
+		SND_SOC_DAILINK_REG(sec_mi2s_rx),
+	},
+	{
+		.name = LPASS_BE_SEC_MI2S_TX,
+		.stream_name = LPASS_BE_SEC_MI2S_TX,
+		.capture_only = 1,
+		.trigger = {SND_SOC_DPCM_TRIGGER_POST,
+			SND_SOC_DPCM_TRIGGER_POST},
+		.ops = &msm_common_be_ops,
+		.ignore_suspend = 1,
+		SND_SOC_DAILINK_REG(sec_mi2s_tx),
+	},
+};
+
 static struct snd_soc_dai_link msm_mi2s_dai_links[] = {
 	{
 		.name = LPASS_BE_PRI_MI2S_RX,
@@ -1559,11 +1583,14 @@ static struct snd_soc_card *populate_snd_card_dailinks(struct device *dev, int w
 		dailink = devm_kcalloc(dev, KALAMA_MAX_LINKS, sizeof(*dailink), GFP_KERNEL);
 		if (!card || !dailink)
 			return NULL;
-		card->codec_conf = devm_kmemdup(dev, cs35l45_codec_conf,
-					       sizeof(cs35l45_codec_conf), GFP_KERNEL);
-		if (!card->codec_conf)
-			return NULL;
-		card->num_configs = ARRAY_SIZE(cs35l45_codec_conf);
+		if (of_property_match_string(dev->of_node, "asoc-codec-names",
+					     "cs35l45_spk") >= 0) {
+			card->codec_conf = devm_kmemdup(dev, cs35l45_codec_conf,
+						       sizeof(cs35l45_codec_conf), GFP_KERNEL);
+			if (!card->codec_conf)
+				return NULL;
+			card->num_configs = ARRAY_SIZE(cs35l45_codec_conf);
+		}
 
 		/* late probe uses dai link at index '0' to get wcd component */
 		memcpy(dailink + total_links,
@@ -1615,6 +1642,13 @@ static struct snd_soc_card *populate_snd_card_dailinks(struct device *dev, int w
 			memcpy(dailink + total_links,
 					msm_mi2s_dai_links,
 					sizeof(msm_mi2s_dai_links));
+			if (of_property_match_string(dev->of_node,
+						     "asoc-codec-names",
+						     "cs35l45_spk") < 0) {
+				memcpy(dailink + total_links + 2,
+				       msm_sec_mi2s_default_dai_links,
+				       sizeof(msm_sec_mi2s_default_dai_links));
+			}
 			total_links += ARRAY_SIZE(msm_mi2s_dai_links);
 		} else {
 			dev_info(dev, "try to get property iot-vc-mi2s-audio-intf\n");
@@ -1661,7 +1695,9 @@ static struct snd_soc_card *populate_snd_card_dailinks(struct device *dev, int w
 			total_links += ARRAY_SIZE(msm_wcn_be_dai_links);
 		}
 		if (of_find_property(dev->of_node, "swr-haptics-unsupported",
-					NULL)) {
+					NULL) ||
+		    of_property_match_string(dev->of_node, "asoc-codec-names",
+					     "swr-haptics") < 0) {
 			dev_dbg(dev, "%s(): swr haptics support not present\n", __func__);
 		} else {
 			memcpy(dailink + total_links,

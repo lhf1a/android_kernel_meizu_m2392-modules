@@ -79,6 +79,8 @@ struct btfmslim {
 };
 
 extern int btfm_feedback_ch_setting;
+extern struct btfmslim *btfm_slim_drv_data;
+int btfm_slim_register_codec_dev(struct device *dev);
 
 /**
  * btfm_slim_hw_init: Initialize slimbus slave device

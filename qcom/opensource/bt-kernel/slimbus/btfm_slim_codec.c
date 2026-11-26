@@ -21,6 +21,7 @@
 #include <sound/soc-dapm.h>
 #include <sound/tlv.h>
 #include "btfm_slim.h"
+#include "btfm_slim_slave.h"
 
 static int bt_soc_enable_status;
 int btfm_feedback_ch_setting;
@@ -97,7 +98,10 @@ static int btfm_slim_dai_startup(struct snd_pcm_substream *substream,
 		struct snd_soc_dai *dai)
 {
 	int ret = -1;
-	struct btfmslim *btfmslim = snd_soc_component_get_drvdata(dai->component);
+	struct btfmslim *btfmslim = READ_ONCE(btfm_slim_drv_data);
+
+	if (!btfmslim)
+		return -ENODEV;
 
 	BTFMSLIM_DBG("substream = %s  stream = %d dai->name = %s",
 		 substream->name, substream->stream, dai->name);
@@ -109,9 +113,12 @@ static void btfm_slim_dai_shutdown(struct snd_pcm_substream *substream,
 		struct snd_soc_dai *dai)
 {
 	int i;
-	struct btfmslim *btfmslim = snd_soc_component_get_drvdata(dai->component);
+	struct btfmslim *btfmslim = READ_ONCE(btfm_slim_drv_data);
 	struct btfmslim_ch *ch;
 	uint8_t rxport, nchan = 1;
+
+	if (!btfmslim)
+		return;
 
 	BTFMSLIM_DBG("dai->name: %s, dai->id: %d, substream->runtime->rate: %d", dai->name,
 		dai->id, substream->runtime->rate);
@@ -158,7 +165,9 @@ static int btfm_slim_dai_hw_params(struct snd_pcm_substream *substream,
 {
 	struct btfmslim *btfmslim;
 
-	btfmslim = snd_soc_component_get_drvdata(dai->component);
+	btfmslim = READ_ONCE(btfm_slim_drv_data);
+	if (!btfmslim)
+		return -ENODEV;
 	btfmslim->bps = params_width(params);
 	btfmslim->direction = substream->stream;
 	BTFMSLIM_DBG("dai->name = %s DAI-ID %x rate %d bps %d num_ch %d",
@@ -176,7 +185,9 @@ static int btfm_slim_dai_prepare(struct snd_pcm_substream *substream,
 	uint8_t rxport, nchan = 1;
 	struct btfmslim *btfmslim;
 
-	btfmslim = snd_soc_component_get_drvdata(dai->component);
+	btfmslim = READ_ONCE(btfm_slim_drv_data);
+	if (!btfmslim)
+		return -ENODEV;
 	btfmslim->direction = substream->stream;
 	bt_soc_enable_status = 0;
 	BTFMSLIM_INFO("dai->name: %s, dai->id: %d, substream->runtime->rate: %d direction: %d", dai->name,
@@ -237,17 +248,19 @@ static int btfm_slim_dai_set_channel_map(struct snd_soc_dai *dai,
 				unsigned int rx_num, const unsigned int *rx_slot)
 {
 	int ret = 0, i;
-	struct btfmslim *btfmslim = snd_soc_component_get_drvdata(dai->component);
+	struct btfmslim *btfmslim = READ_ONCE(btfm_slim_drv_data);
 	struct btfmslim_ch *rx_chs;
 	struct btfmslim_ch *tx_chs;
 
 	BTFMSLIM_DBG("");
 
-	if (!btfmslim)
-		return -EINVAL;
-
-	rx_chs = btfmslim->rx_chs;
-	tx_chs = btfmslim->tx_chs;
+	if (btfmslim) {
+		rx_chs = btfmslim->rx_chs;
+		tx_chs = btfmslim->tx_chs;
+	} else {
+		rx_chs = SLIM_SLAVE_RXPORT;
+		tx_chs = SLIM_SLAVE_TXPORT;
+	}
 
 	if (!rx_chs || !tx_chs)
 		return ret;
@@ -281,12 +294,9 @@ static int btfm_slim_dai_get_channel_map(const struct snd_soc_dai *dai,
 				 unsigned int *tx_num, unsigned int *tx_slot,
 				 unsigned int *rx_num, unsigned int *rx_slot)
 {
-	int i, ret = -EINVAL, *slot = NULL, j = 0, num = 1;
-	struct btfmslim *btfmslim = snd_soc_component_get_drvdata(dai->component);
+	int i, *slot = NULL, j = 0, num = 1;
+	struct btfmslim *btfmslim = READ_ONCE(btfm_slim_drv_data);
 	struct btfmslim_ch *ch = NULL;
-
-	if (!btfmslim)
-		return ret;
 
 	switch (dai->id) {
 	case BTFM_FM_SLIM_TX:
@@ -298,7 +308,7 @@ static int btfm_slim_dai_get_channel_map(const struct snd_soc_dai *dai,
 				tx_slot, tx_num);
 			return -EINVAL;
 		}
-		ch = btfmslim->tx_chs;
+		ch = btfmslim ? btfmslim->tx_chs : SLIM_SLAVE_TXPORT;
 		if (!ch)
 			return -EINVAL;
 		slot = tx_slot;
@@ -315,7 +325,7 @@ static int btfm_slim_dai_get_channel_map(const struct snd_soc_dai *dai,
 				 rx_slot, rx_num);
 			return -EINVAL;
 		}
-		ch = btfmslim->rx_chs;
+		ch = btfmslim ? btfmslim->rx_chs : SLIM_SLAVE_RXPORT;
 		if (!ch)
 			return -EINVAL;
 		slot = rx_slot;
@@ -442,20 +452,23 @@ static const struct snd_soc_component_driver btfmslim_codec = {
 	.write	= btfm_slim_codec_write,
 };
 
-int btfm_slim_register_codec(struct btfmslim *btfm_slim)
+int btfm_slim_register_codec_dev(struct device *dev)
 {
 	int ret = 0;
-	struct device *dev = btfm_slim->dev;
 
 	BTFMSLIM_DBG("");
-	dev_err(dev, "\n");
 
-	/* Register Codec driver */
+	/* Register Codec driver on persistent device to avoid SSR teardown deadlock */
 	ret = snd_soc_register_component(dev, &btfmslim_codec,
 		btfmslim_dai, ARRAY_SIZE(btfmslim_dai));
 	if (ret)
 		BTFMSLIM_ERR("failed to register codec (%d)", ret);
 	return ret;
+}
+
+int btfm_slim_register_codec(struct btfmslim *btfm_slim)
+{
+	return btfm_slim_register_codec_dev(btfm_slim->dev);
 }
 
 void btfm_slim_unregister_codec(struct device *dev)

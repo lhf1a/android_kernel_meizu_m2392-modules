@@ -6,12 +6,12 @@ MO ?= $(OUT_DIR)/$(M)
 all: modules
 
 modules:
-	$(MAKE) -C $(KERNEL_SRC) M=$(M) MO=$(MO) modules KBUILD_EXTRA_SYMBOLS="$(OUT_DIR)/../m2391-modules/meizu/power-charger/Module.symvers"
+	$(MAKE) -C $(KERNEL_SRC) M=$(M) MO=$(MO) modules
 
 modules_install:
-	$(MAKE) -C $(KERNEL_SRC) M=$(M) MO=$(MO) INSTALL_MOD_STRIP=1 modules_install KBUILD_EXTRA_SYMBOLS="$(OUT_DIR)/../m2391-modules/meizu/power-charger/Module.symvers"
+	$(MAKE) -C $(KERNEL_SRC) M=$(M) MO=$(MO) INSTALL_MOD_STRIP=1 modules_install
 
 clean:
-	$(MAKE) -C $(KERNEL_SRC) M=$(M) MO=$(MO) clean KBUILD_EXTRA_SYMBOLS="$(OUT_DIR)/../m2391-modules/meizu/power-charger/Module.symvers"
+	$(MAKE) -C $(KERNEL_SRC) M=$(M) MO=$(MO) clean
 
 .PHONY: all modules modules_install clean

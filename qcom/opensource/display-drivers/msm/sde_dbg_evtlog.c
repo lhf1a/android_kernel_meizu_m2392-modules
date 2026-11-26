@@ -251,7 +251,7 @@ struct sde_dbg_reglog *sde_reglog_init(void)
 		return ERR_PTR(-ENOMEM);
 
 	atomic64_set(&reglog->curr, 0);
-#if IS_ENABLED(CONFIG_DEBUG_FS)
+#if IS_ENABLED(CONFIG_DRM_MSM_REGISTER_LOGGING) && IS_ENABLED(CONFIG_DEBUG_FS)
 	reglog->enable = true;
 #else
 	reglog->enable = false;

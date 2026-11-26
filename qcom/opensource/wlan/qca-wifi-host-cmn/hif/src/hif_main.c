@@ -1347,18 +1347,28 @@ static inline int hif_get_num_pending_work(struct hif_softc *scn)
 QDF_STATUS hif_try_complete_tasks(struct hif_softc *scn)
 {
 	uint32_t task_drain_wait_cnt = 0;
+	uint32_t quick_wait_cnt = 0;
 	int tasklet = 0, grp_tasklet = 0, work = 0;
 
 	while ((tasklet = hif_get_num_active_tasklets(scn)) ||
 	       (grp_tasklet = hif_get_num_active_grp_tasklets(scn)) ||
 	       (work = hif_get_num_pending_work(scn))) {
+		/*
+		 * Delayed SRNG register writes from WoW ack normally drain in
+		 * ~1ms; wait briefly before falling back to 10ms sleeps.
+		 */
+		if (quick_wait_cnt < 5) {
+			quick_wait_cnt++;
+			usleep_range(1000, 1500);
+			continue;
+		}
 		if (++task_drain_wait_cnt > HIF_TASK_DRAIN_WAIT_CNT) {
 			hif_err("pending tasklets %d grp tasklets %d work %d",
 				tasklet, grp_tasklet, work);
 			return QDF_STATUS_E_FAULT;
 		}
-		hif_info("waiting for tasklets %d grp tasklets %d work %d",
-			 tasklet, grp_tasklet, work);
+		hif_debug("waiting for tasklets %d grp tasklets %d work %d",
+			  tasklet, grp_tasklet, work);
 		msleep(10);
 	}
 

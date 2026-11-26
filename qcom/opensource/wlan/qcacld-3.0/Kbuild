@@ -2067,7 +2067,9 @@ WMI_OBJS += $(WMI_OBJ_DIR)/wmi_unified_fwol_tlv.o
 endif
 
 ifeq ($(CONFIG_WLAN_HANG_EVENT), y)
+ifeq ($(CONFIG_WMI_INTERFACE_EVENT_LOGGING), y)
 WMI_OBJS += $(WMI_OBJ_DIR)/wmi_hang_event.o
+endif
 endif
 
 ifeq ($(CONFIG_WLAN_CFR_ENABLE), y)

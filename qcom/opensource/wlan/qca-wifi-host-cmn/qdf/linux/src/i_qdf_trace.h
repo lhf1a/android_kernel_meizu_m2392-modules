@@ -124,8 +124,8 @@
 		} \
 	} while (0)
 #else
-#define __QDF_TRACE_RATE_LIMITED(arg ...) ({true; })
-#define __QDF_TRACE_HEX_DUMP_RATE_LIMITED(arg ...)
+#define __QDF_TRACE_RATE_LIMITED(arg ...) ({ __qdf_trace_dummy(arg); true; })
+#define __QDF_TRACE_HEX_DUMP_RATE_LIMITED(arg ...) __qdf_trace_hexdump_dummy(arg)
 #endif
 
 #define __QDF_TRACE_NO_FL(log_level, module_id, format, args...) \
@@ -147,6 +147,8 @@ static inline void __qdf_trace_noop(QDF_MODULE_ID module,
 				    const char *format, ...) { }
 static inline bool __qdf_trace_noop_ret(QDF_MODULE_ID module,
 					const char *format, ...) {return true; }
+static inline void __qdf_trace_hexdump_noop(QDF_MODULE_ID module,
+					    const void *data, int buf_len) { }
 static inline void __qdf_trace_dummy(QDF_MODULE_ID module,
 				     QDF_TRACE_LEVEL level,
 				     const char *format, ...) { }
@@ -155,7 +157,7 @@ static inline void __qdf_vtrace_dummy(QDF_MODULE_ID module,
 				      const char *str_format, va_list val) { }
 static inline void __qdf_trace_hexdump_dummy(QDF_MODULE_ID module,
 					     QDF_TRACE_LEVEL level,
-					     void *data, int buf_len) { }
+					     const void *data, int buf_len) { }
 
 
 #ifdef WLAN_LOG_FATAL
@@ -177,7 +179,7 @@ static inline void __qdf_trace_hexdump_dummy(QDF_MODULE_ID module,
 #define QDF_TRACE_FATAL_RL(params...) __qdf_trace_noop_ret(params)
 #define QDF_TRACE_FATAL_RL_NO_FL(params...) __qdf_trace_noop_ret(params)
 #define QDF_VTRACE_FATAL(params...) __qdf_trace_noop(params)
-#define QDF_TRACE_HEX_DUMP_FATAL_RL(params...) __qdf_trace_noop(params)
+#define QDF_TRACE_HEX_DUMP_FATAL_RL(params...) __qdf_trace_hexdump_noop(params)
 #endif
 
 #ifdef WLAN_LOG_ERROR
@@ -199,7 +201,7 @@ static inline void __qdf_trace_hexdump_dummy(QDF_MODULE_ID module,
 #define QDF_TRACE_ERROR_RL(params...) __qdf_trace_noop_ret(params)
 #define QDF_TRACE_ERROR_RL_NO_FL(params...) __qdf_trace_noop_ret(params)
 #define QDF_VTRACE_ERROR(params...) __qdf_trace_noop(params)
-#define QDF_TRACE_HEX_DUMP_ERROR_RL(params...) __qdf_trace_noop(params)
+#define QDF_TRACE_HEX_DUMP_ERROR_RL(params...) __qdf_trace_hexdump_noop(params)
 #endif
 
 #ifdef WLAN_LOG_WARN
@@ -221,7 +223,7 @@ static inline void __qdf_trace_hexdump_dummy(QDF_MODULE_ID module,
 #define QDF_TRACE_WARN_RL(params...) __qdf_trace_noop_ret(params)
 #define QDF_TRACE_WARN_RL_NO_FL(params...) __qdf_trace_noop_ret(params)
 #define QDF_VTRACE_WARN(params...) __qdf_trace_noop(params)
-#define QDF_TRACE_HEX_DUMP_WARN_RL(params...) __qdf_trace_noop(params)
+#define QDF_TRACE_HEX_DUMP_WARN_RL(params...) __qdf_trace_hexdump_noop(params)
 #endif
 
 #ifdef WLAN_LOG_INFO
@@ -243,7 +245,7 @@ static inline void __qdf_trace_hexdump_dummy(QDF_MODULE_ID module,
 #define QDF_TRACE_INFO_RL(params...) __qdf_trace_noop_ret(params)
 #define QDF_TRACE_INFO_RL_NO_FL(params...) __qdf_trace_noop_ret(params)
 #define QDF_VTRACE_INFO(params...) __qdf_trace_noop(params)
-#define QDF_TRACE_HEX_DUMP_INFO_RL(params...) __qdf_trace_noop(params)
+#define QDF_TRACE_HEX_DUMP_INFO_RL(params...) __qdf_trace_hexdump_noop(params)
 #endif
 
 #ifdef WLAN_LOG_DEBUG
@@ -265,7 +267,7 @@ static inline void __qdf_trace_hexdump_dummy(QDF_MODULE_ID module,
 #define QDF_TRACE_DEBUG_RL(params...) __qdf_trace_noop_ret(params)
 #define QDF_TRACE_DEBUG_RL_NO_FL(params...) __qdf_trace_noop_ret(params)
 #define QDF_VTRACE_DEBUG(params...) __qdf_trace_noop(params)
-#define QDF_TRACE_HEX_DUMP_DEBUG_RL(params...) __qdf_trace_noop(params)
+#define QDF_TRACE_HEX_DUMP_DEBUG_RL(params...) __qdf_trace_hexdump_noop(params)
 #endif
 
 #ifdef WLAN_LOG_ENTER

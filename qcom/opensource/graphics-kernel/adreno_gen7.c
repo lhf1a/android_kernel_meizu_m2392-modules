@@ -493,6 +493,9 @@ static void gen7_patch_pwrup_reglist(struct adreno_device *adreno_dev)
 	 * stored as number for triplets in dynamic_list_len.
 	 */
 	lock->dynamic_list_len = 0;
+
+	/* Ensure write-combined pwrup reglist is flushed before CP reads it */
+	wmb();
 }
 
 /* _llc_configure_gpu_scid() - Program the sub-cache ID for all GPU blocks */

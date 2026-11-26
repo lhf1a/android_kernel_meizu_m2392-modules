@@ -7,6 +7,27 @@ endif
 
 include $(WLAN_ROOT)/configs/default_defconfig
 
+# Production / performance overrides: strip debug, SLUB tracking, panic-on-bug,
+# and verbose tracing enabled unconditionally by default_defconfig while keeping
+# BUILD_DIAG_VERSION=y for cnss-daemon / Android Wi-Fi HAL logging compatibility.
+BUILD_DEBUG_VERSION := n
+PANIC_ON_BUG := n
+WLAN_WARN_ON_ASSERT := n
+CONFIG_HIF_DEBUG := n
+CONFIG_DP_TRACE := n
+CONFIG_WLAN_LOG_DEBUG := n
+CONFIG_WLAN_LOG_ENTER := n
+CONFIG_WLAN_LOG_EXIT := n
+CONFIG_WMI_INTERFACE_EVENT_LOGGING := n
+CONFIG_WLAN_OBJMGR_DEBUG := n
+CONFIG_WLAN_OBJMGR_REF_ID_TRACE := n
+CONFIG_DEBUG_RX_RING_BUFFER := n
+CONFIG_RX_HASH_DEBUG := n
+CONFIG_TSO_DEBUG_LOG_ENABLE := n
+CONFIG_CONNECTIVITY_PKTLOG := n
+CONFIG_TRACE_RECORD_FEATURE := n
+CONFIG_ENABLE_MTRACE_LOG := n
+
 #Enable 11BE EHT
 CONFIG_WLAN_FEATURE_11BE := y
 

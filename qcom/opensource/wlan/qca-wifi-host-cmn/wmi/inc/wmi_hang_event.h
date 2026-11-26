@@ -17,7 +17,7 @@
 #define WMI_HANG_EVENT_H
 
 #include <wmi_unified_priv.h>
-#ifdef WLAN_HANG_EVENT
+#if defined(WLAN_HANG_EVENT) && defined(WMI_INTERFACE_EVENT_LOGGING)
 
 /**
  * wmi_hang_event_notifier_register() - wmi hang event notifier register

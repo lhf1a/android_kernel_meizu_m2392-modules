@@ -186,8 +186,8 @@ void cnss_pci_update_drv_supported(struct cnss_pci_data *pci_priv)
 	if (root_of_node->parent) {
 		drv_supported = of_property_read_bool(root_of_node->parent,
 						      "qcom,drv-supported") ||
-				of_property_read_bool(root_of_node->parent,
-						      "qcom,drv-name");
+				of_property_present(root_of_node->parent,
+						    "qcom,drv-name");
 	}
 
 	cnss_pr_dbg("PCIe DRV is %s\n",

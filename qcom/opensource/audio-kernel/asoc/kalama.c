@@ -1025,6 +1025,30 @@ static struct snd_soc_dai_link msm_sec_mi2s_default_dai_links[] = {
 	},
 };
 
+static struct snd_soc_dai_link msm_sec_mi2s_tfa98xx_dai_links[] = {
+	{
+		.name = LPASS_BE_SEC_MI2S_RX,
+		.stream_name = LPASS_BE_SEC_MI2S_RX,
+		.playback_only = 1,
+		.trigger = {SND_SOC_DPCM_TRIGGER_POST,
+			SND_SOC_DPCM_TRIGGER_POST},
+		.ops = &msm_common_be_ops,
+		.ignore_suspend = 1,
+		.ignore_pmdown_time = 1,
+		SND_SOC_DAILINK_REG(tfa98xx_sec_mi2s_rx),
+	},
+	{
+		.name = LPASS_BE_SEC_MI2S_TX,
+		.stream_name = LPASS_BE_SEC_MI2S_TX,
+		.capture_only = 1,
+		.trigger = {SND_SOC_DPCM_TRIGGER_POST,
+			SND_SOC_DPCM_TRIGGER_POST},
+		.ops = &msm_common_be_ops,
+		.ignore_suspend = 1,
+		SND_SOC_DAILINK_REG(tfa98xx_sec_mi2s_tx),
+	},
+};
+
 static struct snd_soc_dai_link msm_mi2s_dai_links[] = {
 	{
 		.name = LPASS_BE_PRI_MI2S_RX,
@@ -1645,9 +1669,16 @@ static struct snd_soc_card *populate_snd_card_dailinks(struct device *dev, int w
 			if (of_property_match_string(dev->of_node,
 						     "asoc-codec-names",
 						     "cs35l45_spk") < 0) {
-				memcpy(dailink + total_links + 2,
-				       msm_sec_mi2s_default_dai_links,
-				       sizeof(msm_sec_mi2s_default_dai_links));
+				if (m2392_has_tfa98xx()) {
+					dev_info(dev, "Using TFA98xx dual smartPA on SEC_MI2S\n");
+					memcpy(dailink + total_links + 2,
+					       msm_sec_mi2s_tfa98xx_dai_links,
+					       sizeof(msm_sec_mi2s_tfa98xx_dai_links));
+				} else {
+					memcpy(dailink + total_links + 2,
+					       msm_sec_mi2s_default_dai_links,
+					       sizeof(msm_sec_mi2s_default_dai_links));
+				}
 			}
 			total_links += ARRAY_SIZE(msm_mi2s_dai_links);
 		} else {

@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-2.0-only
+ccflags-y += -I$(src)/inc
+ccflags-y += -D__linux__ -DANI_LITTLE_BYTE_ENDIAN -DANI_LITTLE_BIT_ENDIAN
+ccflags-y += -Wno-unused-variable -Wno-unused-function -Wno-misleading-indentation
+ccflags-y += -Wno-missing-prototypes -Wno-enum-conversion
+
+obj-m += tfa98xx_dlkm.o
+tfa98xx_dlkm-y := \
+	src/tfa98xx.o \
+	src/tfa_container.o \
+	src/tfa_dsp.o \
+	src/tfa_init.o

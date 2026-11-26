@@ -13,6 +13,31 @@ SND_SOC_DAILINK_DEFS(secondary_smartpa_aif,
 		COMP_CODEC("cs35l45_spk", "cs35l45")),
 	DAILINK_COMP_ARRAY(COMP_PLATFORM("snd-soc-dummy")));
 
+SND_SOC_DAILINK_DEFS(tfa98xx_sec_mi2s_rx,
+	DAILINK_COMP_ARRAY(COMP_CPU("snd-soc-dummy-dai")),
+	DAILINK_COMP_ARRAY(COMP_CODEC("tfa98xx.0-0034", "tfa98xx-aif-0-34"),
+		COMP_CODEC("tfa98xx.0-0035", "tfa98xx-aif-0-35")),
+	DAILINK_COMP_ARRAY(COMP_PLATFORM("snd-soc-dummy")));
+
+SND_SOC_DAILINK_DEFS(tfa98xx_sec_mi2s_tx,
+	DAILINK_COMP_ARRAY(COMP_CPU("snd-soc-dummy-dai")),
+	DAILINK_COMP_ARRAY(COMP_CODEC("tfa98xx.0-0034", "tfa98xx-aif-0-34"),
+		COMP_CODEC("tfa98xx.0-0035", "tfa98xx-aif-0-35")),
+	DAILINK_COMP_ARRAY(COMP_PLATFORM("snd-soc-dummy")));
+
+static bool m2392_has_tfa98xx(void)
+{
+	struct device_node *np;
+
+	for_each_compatible_node(np, NULL, "tfa,tfa98xx") {
+		if (of_device_is_available(np)) {
+			of_node_put(np);
+			return true;
+		}
+	}
+	return false;
+}
+
 static int cs35l45_init(struct snd_soc_pcm_runtime *rtd)
 {
 	static const char * const pins[] = {

@@ -423,6 +423,8 @@ int dsi_panel_meizu_dispatch_brightness(struct dsi_panel *panel, u32 brightness,
 int dsi_panel_meizu_set_adfr(struct dsi_panel *panel, u32 request, bool force);
 int dsi_panel_meizu_set_aod(struct dsi_panel *panel, bool active);
 bool dsi_panel_is_m2391(struct dsi_panel *panel);
+bool dsi_panel_is_m2392(struct dsi_panel *panel);
+bool dsi_panel_is_meizu(struct dsi_panel *panel);
 int dsi_panel_meizu_set_aod_light(struct dsi_panel *panel, int mode,
 		int *current_mode);
 #endif /* _DSI_PANEL_H_ */

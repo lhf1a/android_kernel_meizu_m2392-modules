@@ -66,6 +66,7 @@ struct dp_mst_sim_port_edid {
 
 struct dp_mst_bridge {
 	struct drm_bridge base;
+	void *resource_group;
 	struct drm_private_obj obj;
 	u32 id;
 
@@ -100,7 +101,7 @@ struct dp_mst_private {
 	bool mst_initialized;
 	struct dp_mst_caps caps;
 	struct drm_dp_mst_topology_mgr mst_mgr;
-	struct dp_mst_bridge mst_bridge[MAX_DP_MST_DRM_BRIDGES];
+	struct dp_mst_bridge *mst_bridge[MAX_DP_MST_DRM_BRIDGES];
 	struct dp_display *dp_display;
 	struct mutex mst_lock;
 	struct mutex edid_lock;
@@ -338,12 +339,12 @@ static void dp_mst_program_slots(struct dp_mst_private *mst,
 	int i;
 
 	for (i = 0; i < MAX_DP_MST_DRM_BRIDGES; i++) {
-		struct dp_mst_bridge *bridge = &mst->mst_bridge[i];
+		struct dp_mst_bridge *bridge = mst->mst_bridge[i];
 		struct drm_dp_mst_atomic_payload *payload;
 		struct drm_dp_mst_port *port;
 		int vcpi = 0, pbn = 0, start = 0, slots = 0;
 
-		if (!bridge->connector || !bridge->dp_panel)
+		if (!bridge || !bridge->connector || !bridge->dp_panel)
 			continue;
 
 		port = to_sde_connector(bridge->connector)->mst_port;
@@ -666,6 +667,8 @@ int dp_mst_drm_bridge_init(void *data, struct drm_encoder *encoder)
 	struct dp_display *display = data;
 	struct msm_drm_private *priv = NULL;
 	struct dp_mst_private *mst = display->dp_mst_prv_info;
+	struct device *owner;
+	void *group;
 	int i;
 
 	if (!mst || !mst->mst_initialized) {
@@ -682,13 +685,8 @@ int dp_mst_drm_bridge_init(void *data, struct drm_encoder *encoder)
 	}
 
 	for (i = 0; i < MAX_DP_MST_DRM_BRIDGES; i++) {
-		if (!mst->mst_bridge[i].in_use) {
-			bridge = &mst->mst_bridge[i];
-			bridge->encoder = encoder;
-			bridge->in_use = true;
-			bridge->id = i;
+		if (!mst->mst_bridge[i])
 			break;
-		}
 	}
 
 	if (i == MAX_DP_MST_DRM_BRIDGES) {
@@ -698,18 +696,37 @@ int dp_mst_drm_bridge_init(void *data, struct drm_encoder *encoder)
 	}
 
 	dev = display->drm_dev;
+	owner = display->pdev ? &display->pdev->dev : dev->dev;
+	group = devres_open_group(owner, NULL, GFP_KERNEL);
+	if (!group) {
+		rc = -ENOMEM;
+		goto end;
+	}
+	bridge = devm_drm_bridge_alloc(owner, struct dp_mst_bridge, base,
+				       &dp_mst_bridge_ops);
+	devres_close_group(owner, group);
+	if (IS_ERR(bridge)) {
+		devres_release_group(owner, group);
+		rc = PTR_ERR(bridge);
+		goto end;
+	}
+
+	bridge->resource_group = group;
+	bridge->encoder = encoder;
+	bridge->in_use = true;
+	bridge->id = i;
 	bridge->display = display;
-	bridge->base.funcs = &dp_mst_bridge_ops;
-	bridge->base.encoder = encoder;
 
 	priv = dev->dev_private;
 
 	rc = drm_bridge_attach(encoder, &bridge->base, NULL, 0);
 	if (rc) {
 		DP_ERR("failed to attach bridge, rc=%d\n", rc);
+		devres_release_group(owner, group);
 		goto end;
 	}
 
+	mst->mst_bridge[i] = bridge;
 	priv->bridges[priv->num_bridges++] = &bridge->base;
 
 	state = kzalloc(sizeof(*state), GFP_KERNEL);
@@ -911,7 +928,9 @@ static enum drm_mode_status dp_mst_connector_mode_valid(
 
 	/* dp bridge state is protected by drm_mode_config.connection_mutex */
 	for (i = 0; i < MAX_DP_MST_DRM_BRIDGES; i++) {
-		dp_bridge_state = to_dp_mst_bridge_state(&mst->mst_bridge[i]);
+		if (!mst->mst_bridge[i])
+			continue;
+		dp_bridge_state = to_dp_mst_bridge_state(mst->mst_bridge[i]);
 		if (dp_bridge_state->connector &&
 				dp_bridge_state->connector != connector) {
 			active_enc_cnt++;
@@ -985,28 +1004,30 @@ dp_mst_atomic_best_encoder(struct drm_connector *connector,
 		return state->best_encoder;
 
 	for (i = 0; i < MAX_DP_MST_DRM_BRIDGES; i++) {
+		if (!mst->mst_bridge[i])
+			continue;
 		bridge_state = dp_mst_get_bridge_atomic_state(
-				state->state, &mst->mst_bridge[i]);
+				state->state, mst->mst_bridge[i]);
 		if (IS_ERR(bridge_state))
 			goto end;
 
 		if (bridge_state->connector == connector) {
-			enc = mst->mst_bridge[i].encoder;
+			enc = mst->mst_bridge[i]->encoder;
 			goto end;
 		}
 	}
 
 	for (i = 0; i < MAX_DP_MST_DRM_BRIDGES; i++) {
-		if (mst->mst_bridge[i].fixed_connector)
+		if (!mst->mst_bridge[i] || mst->mst_bridge[i]->fixed_connector)
 			continue;
 
 		bridge_state = dp_mst_get_bridge_atomic_state(
-				state->state, &mst->mst_bridge[i]);
+				state->state, mst->mst_bridge[i]);
 
 		if (!bridge_state->connector) {
 			bridge_state->connector = connector;
 			bridge_state->dp_panel = conn->drv_panel;
-			enc = mst->mst_bridge[i].encoder;
+			enc = mst->mst_bridge[i]->encoder;
 			break;
 		}
 
@@ -1033,7 +1054,6 @@ static int dp_mst_connector_atomic_check(struct drm_connector *connector,
 	struct drm_crtc_state *crtc_state;
 	struct dp_mst_bridge *bridge;
 	struct dp_mst_bridge_state *bridge_state;
-	struct drm_bridge *drm_bridge;
 	struct dp_display *dp_display = display;
 	struct dp_mst_private *mst = dp_display->dp_mst_prv_info;
 	struct sde_connector *c_conn = to_sde_connector(connector);
@@ -1060,7 +1080,9 @@ static int dp_mst_connector_atomic_check(struct drm_connector *connector,
 	crtc_state = drm_atomic_get_new_crtc_state(state, old_crtc);
 
 	for (i = 0; i < MAX_DP_MST_DRM_BRIDGES; i++) {
-		bridge = &mst->mst_bridge[i];
+		bridge = mst->mst_bridge[i];
+		if (!bridge)
+			continue;
 		DP_MST_DEBUG("bridge id:%d, vcpi:%d, pbn:%d, slots:%d\n",
 				bridge->id, bridge->vcpi, bridge->pbn,
 				bridge->num_slots);
@@ -1073,7 +1095,8 @@ static int dp_mst_connector_atomic_check(struct drm_connector *connector,
 			goto end;
 		}
 
-		drm_bridge = drm_bridge_chain_get_first_bridge(
+		struct drm_bridge *drm_bridge __free(drm_bridge_put) =
+			drm_bridge_chain_get_first_bridge(
 				old_conn_state->best_encoder);
 		if (WARN_ON(!drm_bridge)) {
 			rc = -EINVAL;
@@ -1133,7 +1156,8 @@ mode_set:
 			goto end;
 		}
 
-		drm_bridge = drm_bridge_chain_get_first_bridge(
+		struct drm_bridge *drm_bridge __free(drm_bridge_put) =
+			drm_bridge_chain_get_first_bridge(
 				new_conn_state->best_encoder);
 		if (WARN_ON(!drm_bridge)) {
 			rc = -EINVAL;
@@ -1263,8 +1287,14 @@ dp_mst_add_connector(struct drm_dp_mst_topology_mgr *mgr,
 	/* make sure connector is not accessed before reset */
 	drm_modeset_lock_all(dev);
 
+	if (!dp_mst->mst_bridge[0]) {
+		DP_ERR("mst bridge[0] not initialized\n");
+		drm_modeset_unlock_all(dev);
+		return NULL;
+	}
+
 	connector = sde_connector_init(dev,
-				dp_mst->mst_bridge[0].encoder,
+				dp_mst->mst_bridge[0]->encoder,
 				NULL,
 				dp_display,
 				&dp_mst_connector_ops,
@@ -1293,8 +1323,9 @@ dp_mst_add_connector(struct drm_dp_mst_topology_mgr *mgr,
 		connector->funcs->reset(connector);
 
 	for (i = 1; i < MAX_DP_MST_DRM_BRIDGES; i++) {
-		drm_connector_attach_encoder(connector,
-				dp_mst->mst_bridge[i].encoder);
+		if (dp_mst->mst_bridge[i])
+			drm_connector_attach_encoder(connector,
+					dp_mst->mst_bridge[i]->encoder);
 	}
 
 	drm_object_attach_property(&connector->base,
@@ -1322,10 +1353,11 @@ dp_mst_fixed_connector_detect(struct drm_connector *connector,
 	int i;
 
 	for (i = 0; i < MAX_DP_MST_DRM_BRIDGES; i++) {
-		if (mst->mst_bridge[i].fixed_connector != connector)
+		if (!mst->mst_bridge[i] ||
+		    mst->mst_bridge[i]->fixed_connector != connector)
 			continue;
 
-		if (!mst->mst_bridge[i].fixed_port_added)
+		if (!mst->mst_bridge[i]->fixed_port_added)
 			break;
 
 		return dp_mst_connector_detect(connector, ctx, force, display);
@@ -1349,15 +1381,16 @@ dp_mst_fixed_atomic_best_encoder(struct drm_connector *connector,
 		return state->best_encoder;
 
 	for (i = 0; i < MAX_DP_MST_DRM_BRIDGES; i++) {
-		if (mst->mst_bridge[i].fixed_connector == connector) {
+		if (mst->mst_bridge[i] &&
+		    mst->mst_bridge[i]->fixed_connector == connector) {
 			bridge_state = dp_mst_get_bridge_atomic_state(
-					state->state, &mst->mst_bridge[i]);
+					state->state, mst->mst_bridge[i]);
 			if (IS_ERR(bridge_state))
 				goto end;
 
 			bridge_state->connector = connector;
 			bridge_state->dp_panel = conn->drv_panel;
-			enc = mst->mst_bridge[i].encoder;
+			enc = mst->mst_bridge[i]->encoder;
 			break;
 		}
 	}
@@ -1415,13 +1448,14 @@ dp_mst_find_fixed_connector(struct dp_mst_private *dp_mst,
 		return NULL;
 
 	for (i = 0; i < MAX_DP_MST_DRM_BRIDGES; i++) {
-		if (dp_mst->mst_bridge[i].fixed_port_num == port_num) {
-			connector = dp_mst->mst_bridge[i].fixed_connector;
+		if (dp_mst->mst_bridge[i] &&
+		    dp_mst->mst_bridge[i]->fixed_port_num == port_num) {
+			connector = dp_mst->mst_bridge[i]->fixed_connector;
 			c_conn = to_sde_connector(connector);
 			c_conn->mst_port = port;
 			dp_display->mst_connector_update_link_info(dp_display,
 					connector);
-			dp_mst->mst_bridge[i].fixed_port_added = true;
+			dp_mst->mst_bridge[i]->fixed_port_added = true;
 			DP_MST_DEBUG("found fixed connector %d\n",
 					DRMID(connector));
 			break;
@@ -1438,7 +1472,7 @@ dp_mst_find_first_available_encoder_idx(struct dp_mst_private *dp_mst)
 	int i;
 
 	for (i = 0; i < MAX_DP_MST_DRM_BRIDGES; i++) {
-		if (!dp_mst->mst_bridge[i].fixed_connector) {
+		if (dp_mst->mst_bridge[i] && !dp_mst->mst_bridge[i]->fixed_connector) {
 			enc_idx = i;
 			break;
 		}
@@ -1491,8 +1525,9 @@ dp_mst_add_fixed_connector(struct drm_dp_mst_topology_mgr *mgr,
 
 	/* re-attach encoders from first available encoders */
 	for (i = enc_idx; i < MAX_DP_MST_DRM_BRIDGES; i++)
-		drm_connector_attach_encoder(connector,
-				dp_mst->mst_bridge[i].encoder);
+		if (dp_mst->mst_bridge[i])
+			drm_connector_attach_encoder(connector,
+					dp_mst->mst_bridge[i]->encoder);
 
 	drm_modeset_unlock_all(dev);
 
@@ -1776,6 +1811,8 @@ error:
 void dp_mst_deinit(struct dp_display *dp_display)
 {
 	struct dp_mst_private *mst;
+	struct device *owner;
+	int i;
 
 	if (!dp_display) {
 		DP_ERR("invalid params\n");
@@ -1784,12 +1821,20 @@ void dp_mst_deinit(struct dp_display *dp_display)
 
 	mst = dp_display->dp_mst_prv_info;
 
-	if (!mst->mst_initialized)
+	if (!mst || !mst->mst_initialized)
 		return;
 
 	dp_display->mst_uninstall(dp_display);
 
 	drm_dp_mst_topology_mgr_destroy(&mst->mst_mgr);
+
+	owner = dp_display->pdev ? &dp_display->pdev->dev : dp_display->drm_dev->dev;
+	for (i = 0; i < MAX_DP_MST_DRM_BRIDGES; i++) {
+		if (mst->mst_bridge[i]) {
+			devres_release_group(owner, mst->mst_bridge[i]->resource_group);
+			mst->mst_bridge[i] = NULL;
+		}
+	}
 
 	dp_mst.mst_initialized = false;
 

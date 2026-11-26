@@ -39,6 +39,7 @@ struct dp_mst_caps {
 };
 
 struct dp_display {
+	struct platform_device *pdev;
 	struct drm_device *drm_dev;
 	struct dp_bridge *bridge;
 	struct drm_connector *base_connector;

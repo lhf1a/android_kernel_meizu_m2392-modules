@@ -135,7 +135,7 @@ static int dsi_display_meizu_register_bark(struct dsi_display *display)
 {
 	int rc = 0;
 
-	if (!dsi_panel_is_m2391(display->panel) || strcmp(display->display_type, "primary"))
+	if (!dsi_panel_is_meizu(display->panel) || strcmp(display->display_type, "primary"))
 		return 0;
 	mutex_lock(&meizu_display_registry_lock);
 	if (meizu_bark_display == display && display->meizu_bark_registered) goto out;
@@ -284,7 +284,7 @@ static int dsi_display_meizu_sysfs_init(struct dsi_display *display)
 	struct device *dev = &display->pdev->dev;
 	int rc;
 
-	if (!display->panel || !dsi_panel_is_m2391(display->panel) ||
+	if (!display->panel || !dsi_panel_is_meizu(display->panel) ||
 		strcmp(display->display_type, "primary"))
 		return 0;
 	rc = sysfs_create_group(&dev->kobj, &meizu_display_attr_group);
@@ -1653,7 +1653,7 @@ int dsi_display_set_power(struct drm_connector *connector,
 	switch (power_mode) {
 	case SDE_MODE_DPMS_LP1:
 		rc = dsi_panel_set_lp1(display->panel);
-		if (dsi_panel_is_m2391(display->panel)) {
+		if (dsi_panel_is_meizu(display->panel)) {
 			display->meizu_aod_light_mode = 2;
 			display->meizu_aod_requested = true;
 		}
@@ -1666,7 +1666,7 @@ int dsi_display_set_power(struct drm_connector *connector,
 		if ((display->panel->power_mode == SDE_MODE_DPMS_LP1) ||
 			(display->panel->power_mode == SDE_MODE_DPMS_LP2)) {
 			rc = dsi_panel_set_nolp(display->panel);
-			if (dsi_panel_is_m2391(display->panel)) {
+			if (dsi_panel_is_meizu(display->panel)) {
 				display->meizu_aod_light_mode = 2;
 				display->meizu_aod_requested = false;
 			}
@@ -3718,7 +3718,7 @@ int dsi_host_transfer_sub(struct mipi_dsi_host *host, struct dsi_cmd_desc *cmd)
 	}
 
 	display = to_dsi_display(host);
-	if (dsi_panel_is_m2391(display->panel) && dsi_meizu_log_enabled(BIT(0)))
+	if (dsi_panel_is_meizu(display->panel) && dsi_meizu_log_enabled(BIT(0)))
 		dsi_meizu_log_command(cmd);
 
 	/* Avoid sending DCS commands when ESD recovery is pending */
@@ -9068,7 +9068,7 @@ int dsi_display_enable(struct dsi_display *display)
 		mutex_unlock(&display->display_lock);
 	}
 
-	if (dsi_panel_is_m2391(display->panel)) display_set_power_status(1);
+	if (dsi_panel_is_meizu(display->panel)) display_set_power_status(1);
 
 	mutex_lock(&display->display_lock);
 

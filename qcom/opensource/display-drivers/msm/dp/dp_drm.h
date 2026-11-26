@@ -15,6 +15,7 @@
 
 struct dp_bridge {
 	struct drm_bridge base;
+	void *resource_group;
 	u32 id;
 
 	struct drm_connector *connector;

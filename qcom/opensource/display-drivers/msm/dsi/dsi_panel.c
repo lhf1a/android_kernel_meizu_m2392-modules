@@ -647,8 +647,18 @@ int dsi_panel_meizu_dispatch_brightness(struct dsi_panel *panel, u32 brightness,
 
 bool dsi_panel_is_m2391(struct dsi_panel *panel)
 {
-	return panel->name && !strcmp(panel->name,
+	return panel && panel->name && !strcmp(panel->name,
 		"meizu amoled cmd mode dsi samsung panel with DSC");
+}
+
+bool dsi_panel_is_m2392(struct dsi_panel *panel)
+{
+	return panel && panel->name && strstr(panel->name, "NT37290_BOE");
+}
+
+bool dsi_panel_is_meizu(struct dsi_panel *panel)
+{
+	return dsi_panel_is_m2391(panel) || dsi_panel_is_m2392(panel);
 }
 
 /* Stock xjmz_recover_brightness excludes these AOD brightness sentinels. */
@@ -751,16 +761,31 @@ int dsi_panel_meizu_set_aod(struct dsi_panel *panel, bool active)
 	return rc;
 }
 
+#define M2392_AOD_HIGH_BL_THRESHOLD 120
+
+static enum dsi_cmd_set_type dsi_panel_m2392_aod_cmd_for_bl(u32 bl_lvl)
+{
+	return (bl_lvl >= M2392_AOD_HIGH_BL_THRESHOLD) ?
+		DSI_CMD_SET_M2392_AOD_HIGH : DSI_CMD_SET_M2392_AOD_LOW;
+}
+
 int dsi_panel_meizu_set_aod_light(struct dsi_panel *panel, int mode,
 		int *current_mode)
 {
+	enum dsi_cmd_set_type cmd;
 	int rc = -EINVAL;
 
 	mutex_lock(&panel->panel_lock);
 	if (panel->panel_initialized && (mode == 0 || mode == 1)) {
-		rc = dsi_panel_tx_cmd_set(panel, mode ?
-			DSI_CMD_SET_AOD_HIGH_BRIGHTNESS :
-			DSI_CMD_SET_AOD_LOW_BRIGHTNESS);
+		if (dsi_panel_is_m2392(panel))
+			cmd = mode ? DSI_CMD_SET_M2392_AOD_HIGH :
+				DSI_CMD_SET_M2392_AOD_LOW;
+		else
+			cmd = mode ? DSI_CMD_SET_AOD_HIGH_BRIGHTNESS :
+				DSI_CMD_SET_AOD_LOW_BRIGHTNESS;
+		rc = dsi_panel_tx_cmd_set(panel, cmd);
+		if (!rc && dsi_panel_is_m2392(panel))
+			panel->meizu_last_aod_command = cmd;
 		/* Stock updates this global even when transmission fails. */
 		*current_mode = mode;
 	}
@@ -772,6 +797,7 @@ static int dsi_panel_update_backlight(struct dsi_panel *panel,
 	u32 bl_lvl)
 {
 	int rc = 0;
+	u32 raw_bl = bl_lvl;
 	unsigned long mode_flags = 0;
 	struct mipi_dsi_device *dsi = NULL;
 
@@ -784,6 +810,31 @@ static int dsi_panel_update_backlight(struct dsi_panel *panel,
 	if (unlikely(panel->bl_config.lp_mode)) {
 		mode_flags = dsi->mode_flags;
 		dsi->mode_flags |= MIPI_DSI_MODE_LPM;
+	}
+
+	if (dsi_panel_is_m2392(panel) && panel->meizu_aod_active) {
+		if (raw_bl == 0) {
+			panel->meizu_last_aod_command = -1;
+			rc = mipi_dsi_dcs_set_display_brightness(dsi, 0);
+			if (rc < 0)
+				DSI_ERR("failed to blank m2392 AOD backlight: %d\n", rc);
+		} else {
+			enum dsi_cmd_set_type cmd = dsi_panel_m2392_aod_cmd_for_bl(raw_bl);
+
+			if (panel->meizu_last_aod_command != (int)cmd) {
+				rc = dsi_panel_tx_cmd_set(panel, cmd);
+				if (!rc)
+					panel->meizu_last_aod_command = cmd;
+				else
+					DSI_ERR("m2392 AOD brightness cmd %d failed: %d\n",
+						cmd, rc);
+				DSI_INFO("m2392 AOD bl=%u -> cmd=%d rc=%d\n",
+					raw_bl, cmd, rc);
+			}
+		}
+		if (unlikely(panel->bl_config.lp_mode))
+			dsi->mode_flags = mode_flags;
+		return rc;
 	}
 
 	if (panel->bl_config.bl_inverted_dbv)
@@ -2121,6 +2172,8 @@ const char *cmd_set_prop_map[DSI_CMD_SET_MAX] = {
 	"qcom,mdss-dsi-hop-auto-20hz-commands",
 	"qcom,mdss-dsi-hop-auto-30hz-commands",
 	"qcom,mdss-dsi-hop-auto-40hz-commands",
+	"qcom,mdss-dsi-aod-low-mode-command",
+	"qcom,mdss-dsi-aod-high-mode-command",
 };
 
 const char *cmd_set_state_map[DSI_CMD_SET_MAX] = {
@@ -2169,6 +2222,8 @@ const char *cmd_set_state_map[DSI_CMD_SET_MAX] = {
 	"qcom,mdss-dsi-hop-auto-20hz-commands-state",
 	"qcom,mdss-dsi-hop-auto-30hz-commands-state",
 	"qcom,mdss-dsi-hop-auto-40hz-commands-state",
+	"qcom,mdss-dsi-aod-low-mode-command-state",
+	"qcom,mdss-dsi-aod-high-mode-command-state",
 };
 
 int dsi_panel_get_cmd_pkt_count(const char *data, u32 length, u32 *cnt)
@@ -4645,9 +4700,9 @@ int dsi_panel_update_pps(struct dsi_panel *panel)
 		}
 	}
 
-	if (dsi_panel_is_m2391(panel) && set->cmds)
+	if (dsi_panel_is_meizu(panel) && set->cmds)
 		dsi_meizu_capture_pps(panel, set->cmds);
-	if (dsi_panel_is_m2391(panel) && set->cmds && dsi_meizu_log_enabled(BIT(4)))
+	if (dsi_panel_is_meizu(panel) && set->cmds && dsi_meizu_log_enabled(BIT(4)))
 		dsi_meizu_log_command(set->cmds);
 	rc = dsi_panel_tx_cmd_set(panel, DSI_CMD_SET_PPS);
 	if (rc) {
@@ -4682,6 +4737,34 @@ int dsi_panel_set_lp1(struct dsi_panel *panel)
 		panel->meizu_last_aod_command = -1;
 		if (rc)
 			DSI_ERR("Meizu NOR2AOD failed: %d\n", rc);
+		goto exit;
+	}
+
+	if (dsi_panel_is_m2392(panel)) {
+		enum dsi_cmd_set_type cmd =
+			dsi_panel_m2392_aod_cmd_for_bl(panel->bl_config.bl_level);
+
+		if (dsi_panel_is_type_oled(panel) &&
+		    panel->power_mode != SDE_MODE_DPMS_LP2)
+			dsi_pwr_panel_regulator_mode_set(&panel->power_info,
+				"ibb", REGULATOR_MODE_IDLE);
+		if (!panel->cur_mode ||
+		    panel->cur_mode->priv_info->cmd_sets[cmd].count == 0)
+			cmd = DSI_CMD_SET_LP1;
+		if (panel->meizu_aod_active &&
+		    panel->meizu_last_aod_command == (int)cmd)
+			goto exit;
+		rc = dsi_panel_tx_cmd_set(panel, cmd);
+		if (!rc) {
+			panel->meizu_aod_active = true;
+			panel->meizu_last_aod_command =
+				(cmd == DSI_CMD_SET_LP1) ? -1 : (int)cmd;
+		} else {
+			DSI_ERR("[%s] failed to send m2392 LP1 cmd %d, rc=%d\n",
+				panel->name, cmd, rc);
+		}
+		DSI_INFO("m2392 LP1: cmd=%d bl=%u rc=%d\n",
+			cmd, panel->bl_config.bl_level, rc);
 		goto exit;
 	}
 
@@ -4767,6 +4850,15 @@ int dsi_panel_set_nolp(struct dsi_panel *panel)
 	if (rc)
 		DSI_ERR("[%s] failed to send DSI_CMD_SET_NOLP cmd, rc=%d\n",
 		       panel->name, rc);
+	if (dsi_panel_is_m2392(panel)) {
+		panel->meizu_aod_active = false;
+		panel->meizu_last_aod_command = -1;
+		if (!rc && panel->bl_config.bl_level > 0)
+			dsi_panel_update_backlight(panel,
+				panel->bl_config.bl_level);
+		DSI_INFO("m2392 NOLP: restored bl=%u rc=%d\n",
+			panel->bl_config.bl_level, rc);
+	}
 exit:
 	mutex_unlock(&panel->panel_lock);
 	return rc;
@@ -5123,6 +5215,9 @@ int dsi_panel_enable(struct dsi_panel *panel)
 	if (dsi_panel_is_m2391(panel)) {
 		panel->meizu_aod_active = false;
 		dsi_panel_meizu_recover_brightness(panel);
+	} else if (dsi_panel_is_m2392(panel)) {
+		panel->meizu_aod_active = false;
+		panel->meizu_last_aod_command = -1;
 	}
 
 error:
@@ -5189,7 +5284,7 @@ int dsi_panel_disable(struct dsi_panel *panel)
 		return -EINVAL;
 	}
 
-	if (dsi_panel_is_m2391(panel)) display_set_power_status(0);
+	if (dsi_panel_is_meizu(panel)) display_set_power_status(0);
 
 	mutex_lock(&panel->panel_lock);
 
@@ -5219,6 +5314,10 @@ int dsi_panel_disable(struct dsi_panel *panel)
 	}
 	panel->panel_initialized = false;
 	panel->power_mode = SDE_MODE_DPMS_OFF;
+	if (dsi_panel_is_m2392(panel)) {
+		panel->meizu_aod_active = false;
+		panel->meizu_last_aod_command = -1;
+	}
 
 	mutex_unlock(&panel->panel_lock);
 	return rc;

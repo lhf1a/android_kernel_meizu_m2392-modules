@@ -614,17 +614,26 @@ int dp_drm_bridge_init(void *data, struct drm_encoder *encoder,
 	struct drm_device *dev;
 	struct dp_display *display = data;
 	struct msm_drm_private *priv = NULL;
-
-	bridge = kzalloc(sizeof(*bridge), GFP_KERNEL);
-	if (!bridge) {
-		rc = -ENOMEM;
-		goto error;
-	}
+	struct device *owner;
+	void *group;
 
 	dev = display->drm_dev;
+	owner = display->pdev ? &display->pdev->dev : dev->dev;
+
+	group = devres_open_group(owner, NULL, GFP_KERNEL);
+	if (!group)
+		return -ENOMEM;
+
+	bridge = devm_drm_bridge_alloc(owner, struct dp_bridge, base,
+				       &dp_bridge_ops);
+	devres_close_group(owner, group);
+	if (IS_ERR(bridge)) {
+		devres_release_group(owner, group);
+		return PTR_ERR(bridge);
+	}
+
 	bridge->display = display;
-	bridge->base.funcs = &dp_bridge_ops;
-	bridge->base.encoder = encoder;
+	bridge->resource_group = group;
 
 	priv = dev->dev_private;
 
@@ -647,17 +656,21 @@ int dp_drm_bridge_init(void *data, struct drm_encoder *encoder,
 
 	return 0;
 error_free_bridge:
-	kfree(bridge);
-error:
+	devres_release_group(owner, group);
 	return rc;
 }
 
 void dp_drm_bridge_deinit(void *data)
 {
 	struct dp_display *display = data;
-	struct dp_bridge *bridge = display->bridge;
+	struct dp_bridge *bridge = display ? display->bridge : NULL;
 
-	kfree(bridge);
+	if (bridge) {
+		struct device *owner = display->pdev ?
+				&display->pdev->dev : display->drm_dev->dev;
+		display->bridge = NULL;
+		devres_release_group(owner, bridge->resource_group);
+	}
 }
 
 enum drm_mode_status dp_connector_mode_valid(struct drm_connector *connector,

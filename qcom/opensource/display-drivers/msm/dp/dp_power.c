@@ -260,11 +260,17 @@ static int dp_power_clk_init(struct dp_power_private *power, bool enable)
 
 		power->link_parent = clk_get(dev, "link_parent");
 		if (IS_ERR(power->link_parent)) {
-			DP_DEBUG("Unable to get DP link parent: %ld\n",
-					PTR_ERR(power->link_parent));
-			rc = PTR_ERR(power->link_parent);
-			power->link_parent = NULL;
-			goto err_link_parent;
+			if (PTR_ERR(power->link_parent) == -ENOENT) {
+				DP_WARN("DP link_parent clock absent in DT, continuing without explicit link parent\n");
+				power->link_parent = NULL;
+				rc = 0;
+			} else {
+				DP_DEBUG("Unable to get DP link parent: %ld\n",
+						PTR_ERR(power->link_parent));
+				rc = PTR_ERR(power->link_parent);
+				power->link_parent = NULL;
+				goto err_link_parent;
+			}
 		}
 	} else {
 		if (power->pixel1_clk_rcg)

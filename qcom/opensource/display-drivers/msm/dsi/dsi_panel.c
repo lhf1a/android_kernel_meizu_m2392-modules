@@ -761,31 +761,20 @@ int dsi_panel_meizu_set_aod(struct dsi_panel *panel, bool active)
 	return rc;
 }
 
-#define M2392_AOD_HIGH_BL_THRESHOLD 120
-
-static enum dsi_cmd_set_type dsi_panel_m2392_aod_cmd_for_bl(u32 bl_lvl)
-{
-	return (bl_lvl >= M2392_AOD_HIGH_BL_THRESHOLD) ?
-		DSI_CMD_SET_M2392_AOD_HIGH : DSI_CMD_SET_M2392_AOD_LOW;
-}
-
 int dsi_panel_meizu_set_aod_light(struct dsi_panel *panel, int mode,
 		int *current_mode)
 {
 	enum dsi_cmd_set_type cmd;
 	int rc = -EINVAL;
 
+	if (dsi_panel_is_m2392(panel))
+		return 0;
+
 	mutex_lock(&panel->panel_lock);
 	if (panel->panel_initialized && (mode == 0 || mode == 1)) {
-		if (dsi_panel_is_m2392(panel))
-			cmd = mode ? DSI_CMD_SET_M2392_AOD_HIGH :
-				DSI_CMD_SET_M2392_AOD_LOW;
-		else
-			cmd = mode ? DSI_CMD_SET_AOD_HIGH_BRIGHTNESS :
-				DSI_CMD_SET_AOD_LOW_BRIGHTNESS;
+		cmd = mode ? DSI_CMD_SET_AOD_HIGH_BRIGHTNESS :
+			DSI_CMD_SET_AOD_LOW_BRIGHTNESS;
 		rc = dsi_panel_tx_cmd_set(panel, cmd);
-		if (!rc && dsi_panel_is_m2392(panel))
-			panel->meizu_last_aod_command = cmd;
 		/* Stock updates this global even when transmission fails. */
 		*current_mode = mode;
 	}
@@ -812,43 +801,20 @@ static int dsi_panel_update_backlight(struct dsi_panel *panel,
 		dsi->mode_flags |= MIPI_DSI_MODE_LPM;
 	}
 
-	if (dsi_panel_is_m2392(panel) && panel->meizu_hbm_mode) {
-		if (raw_bl == 0) {
-			panel->meizu_hbm_mode = 0;
-			panel->meizu_saved_bl = 0;
+	if (dsi_panel_is_m2392(panel)) {
+		if (panel->meizu_hbm_mode) {
+			if (raw_bl == 0) {
+				panel->meizu_hbm_mode = 0;
+				panel->meizu_saved_bl = 0;
+			} else {
+				panel->meizu_saved_bl = raw_bl;
+				if (unlikely(panel->bl_config.lp_mode))
+					dsi->mode_flags = mode_flags;
+				return 0;
+			}
 		} else {
 			panel->meizu_saved_bl = raw_bl;
-			if (unlikely(panel->bl_config.lp_mode))
-				dsi->mode_flags = mode_flags;
-			return 0;
 		}
-	} else if (dsi_panel_is_m2392(panel) && !panel->meizu_aod_active && raw_bl > 0) {
-		panel->meizu_saved_bl = raw_bl;
-	}
-
-	if (dsi_panel_is_m2392(panel) && panel->meizu_aod_active) {
-		if (raw_bl == 0) {
-			panel->meizu_last_aod_command = -1;
-			rc = mipi_dsi_dcs_set_display_brightness(dsi, 0);
-			if (rc < 0)
-				DSI_ERR("failed to blank m2392 AOD backlight: %d\n", rc);
-		} else {
-			enum dsi_cmd_set_type cmd = dsi_panel_m2392_aod_cmd_for_bl(raw_bl);
-
-			if (panel->meizu_last_aod_command != (int)cmd) {
-				rc = dsi_panel_tx_cmd_set(panel, cmd);
-				if (!rc)
-					panel->meizu_last_aod_command = cmd;
-				else
-					DSI_ERR("m2392 AOD brightness cmd %d failed: %d\n",
-						cmd, rc);
-				DSI_INFO("m2392 AOD bl=%u -> cmd=%d rc=%d\n",
-					raw_bl, cmd, rc);
-			}
-		}
-		if (unlikely(panel->bl_config.lp_mode))
-			dsi->mode_flags = mode_flags;
-		return rc;
 	}
 
 	if (panel->bl_config.bl_inverted_dbv)
@@ -882,17 +848,11 @@ int dsi_panel_meizu_set_hbm(struct dsi_panel *panel, int mode)
 	}
 
 	if (mode > 0) {
-		enum dsi_cmd_set_type cmd;
+		enum dsi_cmd_set_type cmd = DSI_CMD_SET_M2392_HBM_ON;
 		u32 target_mode = panel->meizu_aod_active ? 2 : 1;
 
 		if (panel->meizu_hbm_mode == target_mode)
 			goto out;
-
-		cmd = panel->meizu_aod_active ?
-			DSI_CMD_SET_M2392_AOD_HBM : DSI_CMD_SET_M2392_HBM_ON;
-		if (!panel->cur_mode || !panel->cur_mode->priv_info ||
-		    panel->cur_mode->priv_info->cmd_sets[cmd].count == 0)
-			cmd = DSI_CMD_SET_M2392_HBM_ON;
 
 		if (panel->cur_mode && panel->cur_mode->priv_info &&
 		    panel->cur_mode->priv_info->cmd_sets[cmd].count > 0) {
@@ -915,27 +875,8 @@ int dsi_panel_meizu_set_hbm(struct dsi_panel *panel, int mode)
 			goto out;
 
 		panel->meizu_hbm_mode = 0;
-		restore_bl = panel->meizu_saved_bl ?
-			panel->meizu_saved_bl : panel->bl_config.bl_level;
-
-		if (panel->meizu_aod_active) {
-			if (panel->cur_mode && panel->cur_mode->priv_info &&
-			    panel->cur_mode->priv_info->cmd_sets[DSI_CMD_SET_M2392_HBM_AOD].count > 0)
-				rc = dsi_panel_tx_cmd_set(panel, DSI_CMD_SET_M2392_HBM_AOD);
-			panel->meizu_last_aod_command = -1;
-			if (!rc && panel->bl_config.bl_level > 0) {
-				enum dsi_cmd_set_type aod_cmd =
-					dsi_panel_m2392_aod_cmd_for_bl(panel->bl_config.bl_level);
-				if (panel->cur_mode && panel->cur_mode->priv_info &&
-				    panel->cur_mode->priv_info->cmd_sets[aod_cmd].count > 0) {
-					rc = dsi_panel_tx_cmd_set(panel, aod_cmd);
-					if (!rc)
-						panel->meizu_last_aod_command = aod_cmd;
-				}
-			}
-		} else {
-			rc = dsi_panel_update_backlight(panel, restore_bl);
-		}
+		restore_bl = panel->meizu_saved_bl;
+		rc = dsi_panel_update_backlight(panel, restore_bl);
 		DSI_INFO("m2392 HBM OFF: prev=%u aod=%d restore_bl=%u rc=%d\n",
 			prev, panel->meizu_aod_active, restore_bl, rc);
 	}
@@ -4839,31 +4780,14 @@ int dsi_panel_set_lp1(struct dsi_panel *panel)
 	}
 
 	if (dsi_panel_is_m2392(panel)) {
-		enum dsi_cmd_set_type cmd =
-			dsi_panel_m2392_aod_cmd_for_bl(panel->bl_config.bl_level);
-
-		if (dsi_panel_is_type_oled(panel) &&
-		    panel->power_mode != SDE_MODE_DPMS_LP2)
-			dsi_pwr_panel_regulator_mode_set(&panel->power_info,
-				"ibb", REGULATOR_MODE_IDLE);
-		if (!panel->cur_mode ||
-		    panel->cur_mode->priv_info->cmd_sets[cmd].count == 0)
-			cmd = DSI_CMD_SET_LP1;
-		if (panel->meizu_aod_active &&
-		    panel->meizu_last_aod_command == (int)cmd)
+		/* Keep BOE NT37290 in Normal Mode (0x9c) for flicker-free full-screen AOD. */
+		if (panel->meizu_aod_active)
 			goto exit;
-		rc = dsi_panel_tx_cmd_set(panel, cmd);
-		if (!rc) {
-			panel->meizu_aod_active = true;
-			panel->meizu_hbm_mode = 0;
-			panel->meizu_last_aod_command =
-				(cmd == DSI_CMD_SET_LP1) ? -1 : (int)cmd;
-		} else {
-			DSI_ERR("[%s] failed to send m2392 LP1 cmd %d, rc=%d\n",
-				panel->name, cmd, rc);
-		}
-		DSI_INFO("m2392 LP1: cmd=%d bl=%u rc=%d\n",
-			cmd, panel->bl_config.bl_level, rc);
+		panel->meizu_aod_active = true;
+		panel->meizu_hbm_mode = 0;
+		panel->meizu_last_aod_command = -1;
+		DSI_DEBUG("m2392 LP1: normal-mode AOD bl=%u\n",
+			panel->bl_config.bl_level);
 		goto exit;
 	}
 
@@ -4937,6 +4861,17 @@ int dsi_panel_set_nolp(struct dsi_panel *panel)
 		goto exit;
 	}
 
+	if (dsi_panel_is_m2392(panel)) {
+		/* Normal-Mode AOD stays in 0x9c; skip 0x38 NOLP and let framework ramp bl. */
+		panel->meizu_aod_active = false;
+		panel->meizu_last_aod_command = -1;
+		if (panel->meizu_hbm_mode == 2)
+			panel->meizu_hbm_mode = 1;
+		DSI_DEBUG("m2392 NOLP: exit normal-mode AOD hbm=%u\n",
+			panel->meizu_hbm_mode);
+		goto exit;
+	}
+
 	/*
 	 * Consider about LP1->LP2->NOLP.
 	 */
@@ -4949,17 +4884,6 @@ int dsi_panel_set_nolp(struct dsi_panel *panel)
 	if (rc)
 		DSI_ERR("[%s] failed to send DSI_CMD_SET_NOLP cmd, rc=%d\n",
 		       panel->name, rc);
-	if (dsi_panel_is_m2392(panel)) {
-		panel->meizu_aod_active = false;
-		panel->meizu_last_aod_command = -1;
-		if (panel->meizu_hbm_mode == 2)
-			panel->meizu_hbm_mode = 1;
-		if (!rc && !panel->meizu_hbm_mode && panel->bl_config.bl_level > 0)
-			dsi_panel_update_backlight(panel,
-				panel->bl_config.bl_level);
-		DSI_INFO("m2392 NOLP: restored bl=%u hbm=%u rc=%d\n",
-			panel->bl_config.bl_level, panel->meizu_hbm_mode, rc);
-	}
 exit:
 	mutex_unlock(&panel->panel_lock);
 	return rc;

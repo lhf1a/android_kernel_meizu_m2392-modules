@@ -98,6 +98,24 @@ void mz_gesture_handle_register(void (*handle)(uint8_t state))
 }
 EXPORT_SYMBOL(mz_gesture_handle_register);
 
+void mz_gesture_set_mask_bits(u32 set_bits, u32 clear_bits)
+{
+	u32 next;
+
+	mutex_lock(&gesture_lock);
+	next = (gesture_mask & ~BIT(31) & ~clear_bits) | (set_bits & ~BIT(31));
+	if (!((set_bits | clear_bits) & BIT(24)) && READ_ONCE(FOD_switch_enable))
+		next |= BIT(24);
+	gesture_state = next ? 1 : 0;
+	gesture_mask = gesture_state ? (next | BIT(31)) : 0;
+	WRITE_ONCE(FOD_switch_enable, gesture_mask & BIT(24));
+	WRITE_ONCE(Gesture_switch_enable, gesture_mask & 0x11f);
+	if (gesture_handle)
+		gesture_handle(gesture_state);
+	mutex_unlock(&gesture_lock);
+}
+EXPORT_SYMBOL(mz_gesture_set_mask_bits);
+
 static ssize_t gesture_control_show(struct device *dev,
 		struct device_attribute *attr, char *buf)
 {
@@ -119,8 +137,8 @@ static ssize_t gesture_control_store(struct device *dev,
 		return -EINVAL;
 	control = get_unaligned_le32(buf);
 	mutex_lock(&gesture_lock);
-	FOD_switch_enable = control & BIT(24);
-	Gesture_switch_enable = control & 0x11f;
+	WRITE_ONCE(FOD_switch_enable, control & BIT(24));
+	WRITE_ONCE(Gesture_switch_enable, control & 0x11f);
 	gesture_state = !!(control & BIT(31));
 	gesture_mask = gesture_state ? control : 0;
 	/* Stock invokes the callback under this mutex; it must not re-enter us. */

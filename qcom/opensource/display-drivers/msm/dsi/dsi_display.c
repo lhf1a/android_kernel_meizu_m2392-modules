@@ -1642,32 +1642,43 @@ int dsi_display_set_power(struct drm_connector *connector,
 	struct dsi_display *display = disp;
 	int rc = 0;
 	bool meizu_panel;
+	bool m2392_panel;
 
 	if (!display || !display->panel) {
 		DSI_ERR("invalid display/panel\n");
 		return -EINVAL;
 	}
-	meizu_panel = dsi_panel_is_m2391(display->panel);
+	meizu_panel = dsi_panel_is_meizu(display->panel);
+	m2392_panel = dsi_panel_is_m2392(display->panel);
 	if (meizu_panel)
 		mutex_lock(&display->display_lock);
 
 	switch (power_mode) {
 	case SDE_MODE_DPMS_LP1:
 		rc = dsi_panel_set_lp1(display->panel);
-		if (dsi_panel_is_meizu(display->panel)) {
+		if (meizu_panel) {
 			display->meizu_aod_light_mode = 2;
 			display->meizu_aod_requested = true;
 		}
 		break;
 	case SDE_MODE_DPMS_LP2:
-		if (!dsi_panel_is_m2391(display->panel))
+		if (m2392_panel) {
+			if (!display->panel->meizu_aod_active) {
+				rc = dsi_panel_set_lp1(display->panel);
+				display->meizu_aod_light_mode = 2;
+				display->meizu_aod_requested = true;
+			}
+			if (!rc)
+				rc = dsi_panel_set_lp2(display->panel);
+		} else if (!dsi_panel_is_m2391(display->panel)) {
 			rc = dsi_panel_set_lp2(display->panel);
+		}
 		break;
 	case SDE_MODE_DPMS_ON:
 		if ((display->panel->power_mode == SDE_MODE_DPMS_LP1) ||
 			(display->panel->power_mode == SDE_MODE_DPMS_LP2)) {
 			rc = dsi_panel_set_nolp(display->panel);
-			if (dsi_panel_is_meizu(display->panel)) {
+			if (meizu_panel) {
 				display->meizu_aod_light_mode = 2;
 				display->meizu_aod_requested = false;
 			}

@@ -59,7 +59,7 @@ static ssize_t gsx_double_type_show(struct goodix_ext_module *module,
 		char *buf)
 {
 	struct gesture_module *gsx = module->priv_data;
-	unsigned char type = gsx->ts_core->gesture_type;
+	bool enabled;
 
 	if (!gsx)
 		return -EIO;
@@ -69,8 +69,15 @@ static ssize_t gsx_double_type_show(struct goodix_ext_module *module,
 		return 0;
 	}
 
+#ifdef CONFIG_TOUCHSCREEN_GOODIX_BRL_MEIZU
+	if (goodix_meizu_is_ready(gsx->ts_core))
+		enabled = !!(READ_ONCE(Gesture_switch_enable) & BIT(4));
+	else
+#endif
+		enabled = !!(gsx->ts_core->gesture_type & GESTURE_DOUBLE_TAP);
+
 	return scnprintf(buf, PAGE_SIZE, "%s\n",
-			(type & GESTURE_DOUBLE_TAP) ? "enable" : "disable");
+			enabled ? "enable" : "disable");
 }
 
 static ssize_t gsx_double_type_store(struct goodix_ext_module *module,
@@ -89,9 +96,17 @@ static ssize_t gsx_double_type_store(struct goodix_ext_module *module,
 	if (buf[0] == '1') {
 		ts_info("enable double tap");
 		gsx->ts_core->gesture_type |= GESTURE_DOUBLE_TAP;
+#ifdef CONFIG_TOUCHSCREEN_GOODIX_BRL_MEIZU
+		if (goodix_meizu_is_ready(gsx->ts_core))
+			mz_gesture_set_mask_bits(BIT(4), 0);
+#endif
 	} else if (buf[0] == '0') {
 		ts_info("disable double tap");
 		gsx->ts_core->gesture_type &= ~GESTURE_DOUBLE_TAP;
+#ifdef CONFIG_TOUCHSCREEN_GOODIX_BRL_MEIZU
+		if (goodix_meizu_is_ready(gsx->ts_core))
+			mz_gesture_set_mask_bits(0, BIT(4));
+#endif
 	} else
 		ts_err("invalid cmd[%d]", buf[0]);
 

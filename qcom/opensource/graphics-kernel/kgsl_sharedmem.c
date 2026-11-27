@@ -709,14 +709,20 @@ static void _dma_cache_op(struct device *dev, struct page *page,
 
 	switch (op) {
 	case KGSL_CACHE_OP_FLUSH:
+		/*
+		 * On Linux 6.18 arm64, arch_sync_dma_for_device() only cleans
+		 * (dc cvac) regardless of direction and never invalidates.
+		 * Pair for_device(DMA_TO_DEVICE) with for_cpu(DMA_FROM_DEVICE)
+		 * so cache lines are both cleaned and invalidated to PoC.
+		 */
 		dma_sync_sg_for_device(dev, &sgl, 1, DMA_TO_DEVICE);
-		dma_sync_sg_for_device(dev, &sgl, 1, DMA_FROM_DEVICE);
+		dma_sync_sg_for_cpu(dev, &sgl, 1, DMA_FROM_DEVICE);
 		break;
 	case KGSL_CACHE_OP_CLEAN:
 		dma_sync_sg_for_device(dev, &sgl, 1, DMA_TO_DEVICE);
 		break;
 	case KGSL_CACHE_OP_INV:
-		dma_sync_sg_for_device(dev, &sgl, 1, DMA_FROM_DEVICE);
+		dma_sync_sg_for_cpu(dev, &sgl, 1, DMA_FROM_DEVICE);
 		break;
 	}
 }
@@ -1094,7 +1100,17 @@ void kgsl_page_sync_for_device(struct device *dev, struct page *page,
 	sg_set_page(&sg, page, size, 0);
 	sg_dma_address(&sg) = page_to_phys(page);
 
-	dma_sync_sg_for_device(dev, &sg, 1, DMA_BIDIRECTIONAL);
+	/*
+	 * On Linux 6.18 arm64, dma_sync_sg_for_device(..., DMA_BIDIRECTIONAL)
+	 * only issues dc cvac (clean, no invalidate), leaving stale zeroed
+	 * lines from clear_highpage() in CPU/LLCC caches. When userspace
+	 * subsequently maps the page WRITECOMBINE (MT_NORMAL_NC, bypassing
+	 * LLCC) and writes OpenCL shaders or buffers to DRAM, GPU outer-
+	 * cacheable reads hit those stale zero lines in LLCC and hang.
+	 * Clean to PoC then invalidate to PoC to fully evict the page.
+	 */
+	dma_sync_sg_for_device(dev, &sg, 1, DMA_TO_DEVICE);
+	dma_sync_sg_for_cpu(dev, &sg, 1, DMA_FROM_DEVICE);
 }
 
 void kgsl_zero_page(struct page *p, unsigned int order,
@@ -1453,7 +1469,6 @@ static const struct kgsl_memdesc_ops kgsl_system_ops = {
 static int kgsl_system_alloc_pages(u64 size, struct page ***pages,
 		struct device *dev)
 {
-	struct scatterlist sg;
 	struct page **local;
 	int i, npages = size >> PAGE_SHIFT;
 
@@ -1476,12 +1491,8 @@ static int kgsl_system_alloc_pages(u64 size, struct page ***pages,
 			return -ENOMEM;
 		}
 
-		/* Make sure the cache is clean */
-		sg_init_table(&sg, 1);
-		sg_set_page(&sg, local[i], PAGE_SIZE, 0);
-		sg_dma_address(&sg) = page_to_phys(local[i]);
-
-		dma_sync_sg_for_device(dev, &sg, 1, DMA_BIDIRECTIONAL);
+		/* Make sure the cache is clean and invalidated to PoC */
+		kgsl_page_sync_for_device(dev, local[i], PAGE_SIZE);
 	}
 
 	*pages = local;

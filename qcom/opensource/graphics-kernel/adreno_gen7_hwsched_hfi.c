@@ -1136,6 +1136,9 @@ static void reset_hfi_mem_records(struct adreno_device *adreno_dev)
 			memset(md->hostptr, 0x0, md->size);
 		}
 	}
+
+	/* Ensure WC host-init HFI clears reach memory before GMU reads them */
+	wmb();
 }
 
 static void reset_hfi_queues(struct adreno_device *adreno_dev)

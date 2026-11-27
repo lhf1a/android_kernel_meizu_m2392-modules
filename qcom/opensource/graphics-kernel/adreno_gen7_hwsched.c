@@ -1439,8 +1439,16 @@ int gen7_hwsched_probe(struct platform_device *pdev,
 
 	adreno_dev->irq_mask = GEN7_HWSCHED_INT_MASK;
 
-	if (ADRENO_FEATURE(adreno_dev, ADRENO_LPAC))
-		adreno_dev->lpac_enabled = true;
+	/*
+	 * On m2391/m2392 (Adreno 740v2 / Linux 6.18), kgsl_iommu_probe() runs
+	 * inside gen7_probe_common() before this point so set_smmu_lpac_aperture()
+	 * is never programmed, and enabling LPAC without preemption triggers GPU
+	 * page faults (cl_kernel_stack), CP BV opcode errors (0x70970001), SDE
+	 * fence timeouts, and GMU context unregister hangs during Portrait OpenCL
+	 * Bokeh (ARC_RTB). Default lpac_enabled to false while keeping ADRENO_LPAC
+	 * toggleable via sysfs.
+	 */
+	adreno_dev->lpac_enabled = false;
 
 	if (ADRENO_FEATURE(adreno_dev, ADRENO_DMS)) {
 		set_bit(ADRENO_DEVICE_DMS, &adreno_dev->priv);

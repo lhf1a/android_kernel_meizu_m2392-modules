@@ -249,18 +249,19 @@ static void __cam_print_log(int type, const char *fmt, ...)
 void cam_print_log(int type, int module, int tag, const char *func,
 	int line, const char *fmt, ...)
 {
-	char buf[CAM_LOG_BUF_LEN] = {0,};
-	int len = 0;
-
+	char buf[CAM_LOG_BUF_LEN];
+	bool log_enabled = (type & CAM_PRINT_LOG) && (debug_type != 1);
+	bool trace_enabled = (type & CAM_PRINT_TRACE) && (debug_type != 0);
 	va_list args;
 
-	if (!type)
+	if (!log_enabled && !trace_enabled)
 		return;
 
 	va_start(args, fmt);
-	len = vscnprintf(buf, CAM_LOG_BUF_LEN, fmt, args);
+	vscnprintf(buf, CAM_LOG_BUF_LEN, fmt, args);
+	va_end(args);
+
 	__cam_print_log(type, __CAM_LOG_FMT,
 		CAM_LOG_TAG_NAME(tag), CAM_DBG_MOD_NAME(module), func,
 		line, buf);
-	va_end(args);
 }

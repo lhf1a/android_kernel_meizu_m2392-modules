@@ -43,6 +43,26 @@ static const u32 gen7_pwrup_reglist[] = {
 	GEN7_TPL1_DBG_ECO_CNTL1,
 };
 
+/* Stock kalama/gen7_2_1 (a740_sqe 0x1740158) IFPC & preemption restore list */
+static const u32 gen7_2_1_pwrup_reglist[] = {
+	GEN7_UCHE_TRAP_BASE_LO,
+	GEN7_UCHE_TRAP_BASE_HI,
+	GEN7_UCHE_WRITE_THRU_BASE_LO,
+	GEN7_UCHE_WRITE_THRU_BASE_HI,
+	GEN7_UCHE_GMEM_RANGE_MIN_LO,
+	GEN7_UCHE_GMEM_RANGE_MIN_HI,
+	GEN7_UCHE_GMEM_RANGE_MAX_LO,
+	GEN7_UCHE_GMEM_RANGE_MAX_HI,
+	GEN7_UCHE_CACHE_WAYS,
+	GEN7_UCHE_MODE_CNTL,
+	GEN7_RB_NC_MODE_CNTL,
+	GEN7_RB_CMP_DBG_ECO_CNTL,
+	GEN7_GRAS_NC_MODE_CNTL,
+	GEN7_RB_CONTEXT_SWITCH_GMEM_SAVE_RESTORE,
+	GEN7_UCHE_GBIF_GX_CONFIG,
+	GEN7_UCHE_CLIENT_PF,
+};
+
 static const u32 gen7_0_0_pwrup_reglist[] = {
 	GEN7_UCHE_TRAP_BASE_LO,
 	GEN7_UCHE_TRAP_BASE_HI,
@@ -70,6 +90,63 @@ static const u32 gen7_ifpc_pwrup_reglist[] = {
 	GEN7_CP_DBG_ECO_CNTL,
 	GEN7_CP_PROTECT_CNTL,
 	GEN7_CP_LPAC_PROTECT_CNTL,
+	GEN7_CP_PROTECT_REG,
+	GEN7_CP_PROTECT_REG+1,
+	GEN7_CP_PROTECT_REG+2,
+	GEN7_CP_PROTECT_REG+3,
+	GEN7_CP_PROTECT_REG+4,
+	GEN7_CP_PROTECT_REG+5,
+	GEN7_CP_PROTECT_REG+6,
+	GEN7_CP_PROTECT_REG+7,
+	GEN7_CP_PROTECT_REG+8,
+	GEN7_CP_PROTECT_REG+9,
+	GEN7_CP_PROTECT_REG+10,
+	GEN7_CP_PROTECT_REG+11,
+	GEN7_CP_PROTECT_REG+12,
+	GEN7_CP_PROTECT_REG+13,
+	GEN7_CP_PROTECT_REG+14,
+	GEN7_CP_PROTECT_REG+15,
+	GEN7_CP_PROTECT_REG+16,
+	GEN7_CP_PROTECT_REG+17,
+	GEN7_CP_PROTECT_REG+18,
+	GEN7_CP_PROTECT_REG+19,
+	GEN7_CP_PROTECT_REG+20,
+	GEN7_CP_PROTECT_REG+21,
+	GEN7_CP_PROTECT_REG+22,
+	GEN7_CP_PROTECT_REG+23,
+	GEN7_CP_PROTECT_REG+24,
+	GEN7_CP_PROTECT_REG+25,
+	GEN7_CP_PROTECT_REG+26,
+	GEN7_CP_PROTECT_REG+27,
+	GEN7_CP_PROTECT_REG+28,
+	GEN7_CP_PROTECT_REG+29,
+	GEN7_CP_PROTECT_REG+30,
+	GEN7_CP_PROTECT_REG+31,
+	GEN7_CP_PROTECT_REG+32,
+	GEN7_CP_PROTECT_REG+33,
+	GEN7_CP_PROTECT_REG+34,
+	GEN7_CP_PROTECT_REG+35,
+	GEN7_CP_PROTECT_REG+36,
+	GEN7_CP_PROTECT_REG+37,
+	GEN7_CP_PROTECT_REG+38,
+	GEN7_CP_PROTECT_REG+39,
+	GEN7_CP_PROTECT_REG+40,
+	GEN7_CP_PROTECT_REG+41,
+	GEN7_CP_PROTECT_REG+42,
+	GEN7_CP_PROTECT_REG+43,
+	GEN7_CP_PROTECT_REG+44,
+	GEN7_CP_PROTECT_REG+45,
+	GEN7_CP_PROTECT_REG+46,
+	GEN7_CP_PROTECT_REG+47,
+	GEN7_CP_AHB_CNTL,
+};
+
+/* Stock kalama/gen7_2_1 (a740_sqe 0x1740158) 53-entry IFPC restore list */
+static const u32 gen7_2_1_ifpc_pwrup_reglist[] = {
+	GEN7_TPL1_NC_MODE_CNTL,
+	GEN7_SP_NC_MODE_CNTL,
+	GEN7_CP_DBG_ECO_CNTL,
+	GEN7_CP_PROTECT_CNTL,
 	GEN7_CP_PROTECT_REG,
 	GEN7_CP_PROTECT_REG+1,
 	GEN7_CP_PROTECT_REG+2,
@@ -430,6 +507,9 @@ static void gen7_patch_pwrup_reglist(struct adreno_device *adreno_dev)
 	if (adreno_is_gen7_0_x_family(adreno_dev) || adreno_is_gen7_14_0(adreno_dev)) {
 		reglist[items].regs = gen7_0_0_ifpc_pwrup_reglist;
 		reglist[items].count = ARRAY_SIZE(gen7_0_0_ifpc_pwrup_reglist);
+	} else if (adreno_is_gen7_2_1(adreno_dev)) {
+		reglist[items].regs = gen7_2_1_ifpc_pwrup_reglist;
+		reglist[items].count = ARRAY_SIZE(gen7_2_1_ifpc_pwrup_reglist);
 	} else {
 		reglist[items].regs = gen7_ifpc_pwrup_reglist;
 		reglist[items].count = ARRAY_SIZE(gen7_ifpc_pwrup_reglist);
@@ -437,7 +517,7 @@ static void gen7_patch_pwrup_reglist(struct adreno_device *adreno_dev)
 	lock->ifpc_list_len = reglist[items].count;
 	items++;
 
-	if (adreno_is_gen7_2_0(adreno_dev) || adreno_is_gen7_2_1(adreno_dev)) {
+	if (adreno_is_gen7_2_0(adreno_dev)) {
 		if (adreno_dev->lpac_enabled) {
 			reglist[items].regs = gen7_2_0_ifpc_pwrup_reglist;
 			reglist[items].count = ARRAY_SIZE(gen7_2_0_ifpc_pwrup_reglist);
@@ -446,7 +526,7 @@ static void gen7_patch_pwrup_reglist(struct adreno_device *adreno_dev)
 		}
 	}
 
-	if (adreno_is_gen7_2_x_family(adreno_dev)) {
+	if (adreno_is_gen7_2_x_family(adreno_dev) && !adreno_is_gen7_2_1(adreno_dev)) {
 		reglist[items].regs = gen7_2_x_ifpc_pwrup_reglist;
 		reglist[items].count = ARRAY_SIZE(gen7_2_x_ifpc_pwrup_reglist);
 		lock->ifpc_list_len += reglist[items].count;
@@ -457,6 +537,9 @@ static void gen7_patch_pwrup_reglist(struct adreno_device *adreno_dev)
 	if (adreno_is_gen7_0_x_family(adreno_dev) || adreno_is_gen7_14_0(adreno_dev)) {
 		reglist[items].regs = gen7_0_0_pwrup_reglist;
 		reglist[items].count = ARRAY_SIZE(gen7_0_0_pwrup_reglist);
+	} else if (adreno_is_gen7_2_1(adreno_dev)) {
+		reglist[items].regs = gen7_2_1_pwrup_reglist;
+		reglist[items].count = ARRAY_SIZE(gen7_2_1_pwrup_reglist);
 	} else {
 		reglist[items].regs = gen7_pwrup_reglist;
 		reglist[items].count = ARRAY_SIZE(gen7_pwrup_reglist);
@@ -662,8 +745,8 @@ int gen7_start(struct adreno_device *adreno_dev)
 			((mal == 64) ? BIT(3) : 0) |
 			FIELD_PREP(GENMASK(2, 1), hbb_lo));
 
-	/* Configure TP bicubic registers */
-	if (adreno_is_gen7_2_x_family(adreno_dev)) {
+	/* Configure TP bicubic registers (omitted on stock kalama/gen7_2_1) */
+	if (adreno_is_gen7_2_x_family(adreno_dev) && !adreno_is_gen7_2_1(adreno_dev)) {
 		kgsl_regwrite(device, GEN7_TPL1_BICUBIC_WEIGHTS_TABLE_1, 0x3fe05ff4);
 		kgsl_regwrite(device, GEN7_TPL1_BICUBIC_WEIGHTS_TABLE_2, 0x3fa0ebee);
 		kgsl_regwrite(device, GEN7_TPL1_BICUBIC_WEIGHTS_TABLE_3, 0x3f5193ed);
@@ -695,8 +778,8 @@ int gen7_start(struct adreno_device *adreno_dev)
 		kgsl_regwrite(device, GEN7_RB_CONTEXT_SWITCH_GMEM_SAVE_RESTORE,
 			0x1);
 
-	/* Enable TP flaghint and other performance settings */
-	if (adreno_is_gen7_2_x_family(adreno_dev))
+	/* Enable TP flaghint and other performance settings (omitted on stock kalama/gen7_2_1) */
+	if (adreno_is_gen7_2_x_family(adreno_dev) && !adreno_is_gen7_2_1(adreno_dev))
 		kgsl_regwrite(device, GEN7_TPL1_DBG_ECO_CNTL1, 0xc0700);
 
 	/* Disable non-ubwc read reqs from passing write reqs */
@@ -726,18 +809,18 @@ int gen7_start(struct adreno_device *adreno_dev)
 
 	/*
 	 * CP Icache prefetch brings no benefit on few gen7 variants because of
-	 * the prefetch granularity size.
+	 * the prefetch granularity size. Stock kalama/gen7_2_1 leaves prefetch
+	 * at hardware default.
 	 */
 	if (adreno_is_gen7_0_0(adreno_dev) || adreno_is_gen7_0_1(adreno_dev) ||
-		adreno_is_gen7_4_0(adreno_dev) || adreno_is_gen7_2_0(adreno_dev)
-		|| adreno_is_gen7_2_1(adreno_dev)) {
+		adreno_is_gen7_4_0(adreno_dev) || adreno_is_gen7_2_0(adreno_dev)) {
 		kgsl_regwrite(device, GEN7_CP_CHICKEN_DBG, 0x1);
 		kgsl_regwrite(device, GEN7_CP_BV_CHICKEN_DBG, 0x1);
 		kgsl_regwrite(device, GEN7_CP_LPAC_CHICKEN_DBG, 0x1);
 	}
 
-	/* Disable L0 STCHE to avoid deadlock in GPU pipeline */
-	if (adreno_is_gen7_2_0(adreno_dev) || adreno_is_gen7_2_1(adreno_dev)) {
+	/* Disable L0 STCHE to avoid deadlock in GPU pipeline (gen7_2_0 only; omitted on stock kalama/gen7_2_1) */
+	if (adreno_is_gen7_2_0(adreno_dev)) {
 		if (adreno_dev->lpac_enabled) {
 			kgsl_regwrite(device, GEN7_SP_CHICKEN_BITS_2, BIT(4));
 			kgsl_regwrite(device, GEN7_SP_LPAC_CHICKEN_BITS_2, BIT(4));

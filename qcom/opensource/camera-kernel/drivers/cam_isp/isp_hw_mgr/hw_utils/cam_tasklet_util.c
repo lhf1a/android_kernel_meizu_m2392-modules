@@ -22,6 +22,7 @@
 #define CAM_TASKLET_EXE_TIME_THRESHOLD          10
 
 #define CAM_TASKLETQ_SIZE                          256
+#define CAM_TASKLET_MAX_BATCH                      64
 
 static void cam_tasklet_action(unsigned long data);
 
@@ -336,9 +337,11 @@ static void cam_tasklet_action(unsigned long data)
 	struct cam_tasklet_queue_cmd     *tasklet_cmd = NULL;
 	ktime_t                           tasklet_exec_start_time;
 	void                             *cb = NULL;
+	unsigned int                      processed = 0;
 	tasklet_info = (struct cam_tasklet_info *)data;
 
-	while (!cam_tasklet_dequeue_cmd(tasklet_info, &tasklet_cmd)) {
+	while (processed < CAM_TASKLET_MAX_BATCH &&
+		!cam_tasklet_dequeue_cmd(tasklet_info, &tasklet_cmd)) {
 		cb = (void *)tasklet_cmd->bottom_half_handler;
 		cam_common_util_thread_switch_delay_detect(
 			"ISP Tasklet", "schedule", cb,
@@ -354,5 +357,18 @@ static void cam_tasklet_action(unsigned long data)
 			tasklet_exec_start_time,
 			CAM_TASKLET_SCHED_TIME_THRESHOLD);
 		cam_tasklet_put_cmd(tasklet_info, (void **)(&tasklet_cmd));
+		processed++;
+	}
+
+	if (processed == CAM_TASKLET_MAX_BATCH &&
+		atomic_read(&tasklet_info->tasklet_active)) {
+		unsigned long flags;
+		bool more_pending;
+
+		spin_lock_irqsave(&tasklet_info->tasklet_lock, flags);
+		more_pending = !list_empty(&tasklet_info->used_cmd_list);
+		spin_unlock_irqrestore(&tasklet_info->tasklet_lock, flags);
+		if (more_pending)
+			tasklet_hi_schedule(&tasklet_info->tasklet);
 	}
 }

@@ -233,8 +233,10 @@ static void meizu_force_release_work(struct work_struct *work)
 		 * only while suspended and re-enable it after another 1000 ms.
 		 */
 		mz_gesture_report(mz->cd->input_dev, 0x272, 0);
+		mz->normal_pressed = false;
 		mz->lp_pressed = false;
 		mz->fod_active = false;
+		mz->lp_origin = false;
 		if (atomic_read(&mz->cd->suspended)) {
 			goodix_meizu_fod(mz->cd, false);
 			mod_delayed_work(system_wq, &mz->reenable, msecs_to_jiffies(1000));

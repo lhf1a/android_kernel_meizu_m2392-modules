@@ -44,26 +44,40 @@ int mz_gesture_report(struct input_dev *input, unsigned int code, unsigned int v
 	unsigned int i;
 	int ret = 0;
 
+	for (i = 0; i < ARRAY_SIZE(gesture_map); i++)
+		if (gesture_map[i].code == code)
+			break;
+	if (i == ARRAY_SIZE(gesture_map))
+		return 0;
+
+	/*
+	 * Never drop a key release (value == 0). After FOD unlock, userspace
+	 * disables FOD (clearing BIT(24) in gesture_mask or gesture_state) while
+	 * the finger may still be on the sensor; dropping the subsequent release
+	 * leaves 0x272 stuck DOWN and triggers continuous key-repeat storms.
+	 * Linux input core safely ignores redundant value == 0 when already up.
+	 */
+	if (value == 0) {
+		input_event(input, EV_KEY, code, 0);
+		input_sync(input);
+		return 0;
+	}
+
 	/* Stock drops reports rather than waiting while controls are changing. */
 	if (!mutex_trylock(&gesture_lock))
 		return 0;
 	if (!gesture_state)
 		goto out;
-	for (i = 0; i < ARRAY_SIZE(gesture_map); i++)
-		if (gesture_map[i].code == code)
-			break;
-	if (i == ARRAY_SIZE(gesture_map))
-		goto out;
 	if (!(gesture_mask & BIT(gesture_map[i].position - 1))) {
 		gesture_data = 0;
 		goto out;
 	}
-	if (value != 0 && value != 1 && value != 2) {
+	if (value != 1 && value != 2) {
 		gesture_data = 0;
 		goto out;
 	}
 	gesture_data = code;
-	input_event(input, EV_KEY, code, value == 2 ? 1 : value);
+	input_event(input, EV_KEY, code, 1);
 	input_sync(input);
 	if (value == 2) {
 		input_event(input, EV_KEY, code, 0);

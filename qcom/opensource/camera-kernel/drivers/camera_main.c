@@ -26,6 +26,7 @@
 #include "cam_ois_dev.h"
 #include "cam_tpg_dev.h"
 #include "cam_flash_dev.h"
+#include "cam_vd6281.h"
 
 #include "cam_icp_v1_dev.h"
 #include "cam_icp_v2_dev.h"
@@ -114,6 +115,7 @@ static const struct camera_submodule_component camera_sensor[] = {
 	{&cam_eeprom_driver_init, &cam_eeprom_driver_exit},
 	{&cam_ois_driver_init, &cam_ois_driver_exit},
 	{&cam_flash_init_module, &cam_flash_exit_module},
+	{&vd6281_module_init, &vd6281_module_exit},
 #endif
 };
 

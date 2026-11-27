@@ -197,7 +197,7 @@ static int cvp_wait_synx(struct synx_session ssid, u32 *synx, u32 num_synx,
 	int h_synx;
 
 	while (i < num_synx) {
-		if (kthread_should_stop())
+		if ((current->flags & PF_KTHREAD) && kthread_should_stop())
 			return -ESHUTDOWN;
 		h_synx = synx[i];
 		if (h_synx) {
@@ -231,7 +231,7 @@ static int cvp_signal_synx(struct synx_session ssid, u32 *synx, u32 num_synx,
 	int h_synx;
 
 	while (i < num_synx) {
-		if (kthread_should_stop())
+		if ((current->flags & PF_KTHREAD) && kthread_should_stop())
 			return -ESHUTDOWN;
 		h_synx = synx[i];
 		if (h_synx) {

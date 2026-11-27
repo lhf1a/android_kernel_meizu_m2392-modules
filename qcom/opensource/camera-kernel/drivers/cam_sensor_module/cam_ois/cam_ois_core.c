@@ -10,6 +10,7 @@
 
 #include "cam_sensor_cmn_header.h"
 #include "cam_ois_core.h"
+#include "cam_ois_dw9784.h"
 #include "cam_ois_soc.h"
 #include "cam_sensor_util.h"
 #include "cam_debug_util.h"
@@ -390,6 +391,34 @@ static int cam_ois_fw_download(struct cam_ois_ctrl_t *o_ctrl)
 	rc = request_firmware(&fw, fw_name_prog, dev);
 	if (rc) {
 		CAM_ERR(CAM_OIS, "Failed to locate %s", fw_name_prog);
+		return rc;
+	}
+
+	if (strstr(o_ctrl->ois_name, "dw9784")) {
+		rc = dw9784_check_fw_download(&o_ctrl->io_master_info,
+			fw->data, fw->size);
+		if (rc == 0) {
+			CAM_DBG(CAM_OIS, "DW9784 (%s) up to date, skip download",
+				o_ctrl->ois_name);
+			release_firmware(fw);
+			return 0;
+		}
+		if (rc < 0) {
+			CAM_ERR(CAM_OIS, "DW9784 (%s) check failed: %d",
+				o_ctrl->ois_name, rc);
+			release_firmware(fw);
+			return rc;
+		}
+		CAM_INFO(CAM_OIS, "DW9784 (%s) firmware download start",
+			o_ctrl->ois_name);
+		rc = dw9784_download_fw(&o_ctrl->io_master_info,
+			fw->data, fw->size);
+		if (rc == 0)
+			dw9784_post_firmware_download(&o_ctrl->io_master_info);
+		else
+			CAM_ERR(CAM_OIS, "DW9784 (%s) firmware download failed: %d",
+				o_ctrl->ois_name, rc);
+		release_firmware(fw);
 		return rc;
 	}
 

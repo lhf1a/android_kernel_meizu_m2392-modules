@@ -2005,6 +2005,7 @@ int cam_smmu_reserve_buf_region(enum cam_smmu_region_id region,
 		goto err_out;
 	}
 
+	get_dma_buf(buf);
 	buf_info->buf = buf;
 	buf_info->attach = dma_buf_attach(buf_info->buf,
 		cb_info->dev);

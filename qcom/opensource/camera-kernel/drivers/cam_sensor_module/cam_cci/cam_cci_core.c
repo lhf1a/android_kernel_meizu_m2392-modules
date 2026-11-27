@@ -718,6 +718,18 @@ static int32_t cam_cci_set_clk_param(struct cci_device *cci_dev,
 	return 0;
 }
 
+static void cam_cci_put_clk_param(struct cci_device *cci_dev,
+	enum cci_i2c_master_t master)
+{
+	struct cam_cci_master_info *cci_master =
+		&cci_dev->cci_master_info[master];
+
+	mutex_lock(&cci_master->freq_cnt_lock);
+	if (--cci_master->freq_ref_cnt == 0)
+		up(&cci_master->master_sem);
+	mutex_unlock(&cci_master->freq_cnt_lock);
+}
+
 static int32_t cam_cci_data_queue(struct cci_device *cci_dev,
 	struct cam_cci_ctrl *c_ctrl, enum cci_i2c_queue_t queue,
 	enum cci_i2c_sync sync_en)
@@ -1503,6 +1515,42 @@ rel_mutex_q:
 	return rc;
 }
 
+static int32_t cam_cci_i2c_write_locked(struct cci_device *cci_dev,
+	struct cam_cci_ctrl *c_ctrl, enum cci_i2c_master_t master,
+	enum cci_i2c_queue_t queue, enum cci_i2c_sync sync_en)
+{
+	int32_t rc = 0;
+
+	reinit_completion(&cci_dev->cci_master_info[master].report_q[queue]);
+	/*
+	 * Call validate queue to make sure queue is empty before starting.
+	 * If this call fails, don't proceed with i2c_write call. This is to
+	 * avoid overflow / underflow of queue
+	 */
+	rc = cam_cci_validate_queue(cci_dev,
+		cci_dev->cci_i2c_queue_info[master][queue].max_queue_size - 1,
+		master, queue);
+	if (rc < 0) {
+		CAM_ERR(CAM_CCI, "CCI%d_I2C_M%d_Q%d Initial validataion failed rc %d",
+			cci_dev->soc_info.index, master, queue, rc);
+		return rc;
+	}
+	if (c_ctrl->cci_info->retries > CCI_I2C_READ_MAX_RETRIES) {
+		CAM_ERR(CAM_CCI,
+			"CCI%d_I2C_M%d_Q%d Invalid read retries info retries from slave: %d, max retries: %d",
+			cci_dev->soc_info.index, master, queue, c_ctrl->cci_info->retries,
+			CCI_I2C_READ_MAX_RETRIES);
+		return rc;
+	}
+	rc = cam_cci_data_queue(cci_dev, c_ctrl, queue, sync_en);
+	if (rc < 0) {
+		CAM_ERR(CAM_CCI,
+			"CCI%d_I2C_M%d_Q%d Failed in queueing the data for rc: %d",
+			cci_dev->soc_info.index, master, queue, rc);
+	}
+	return rc;
+}
+
 static int32_t cam_cci_i2c_write(struct v4l2_subdev *sd,
 	struct cam_cci_ctrl *c_ctrl, enum cci_i2c_queue_t queue,
 	enum cci_i2c_sync sync_en)
@@ -1510,6 +1558,7 @@ static int32_t cam_cci_i2c_write(struct v4l2_subdev *sd,
 	int32_t rc = 0;
 	struct cci_device *cci_dev;
 	enum cci_i2c_master_t master;
+	struct cam_cci_master_info *cci_master_info;
 
 	cci_dev = v4l2_get_subdevdata(sd);
 
@@ -1530,46 +1579,24 @@ static int32_t cam_cci_i2c_write(struct v4l2_subdev *sd,
 		cci_dev->soc_info.index, master, queue, c_ctrl->cci_info->sid, c_ctrl->cci_info->retries,
 		c_ctrl->cci_info->id_map);
 
-	/* Set the I2C Frequency */
+	/*
+	 * Acquire CCI clock frequency reference before mutex_q[queue] to match
+	 * cam_cci_read()/cam_cci_burst_read() and prevent AB-BA deadlocks
+	 * between mutex_q and master_sem.
+	 */
 	rc = cam_cci_set_clk_param(cci_dev, c_ctrl);
 	if (rc < 0) {
 		CAM_ERR(CAM_CCI, "CCI%d_I2C_M%d_Q%d cam_cci_set_clk_param failed rc %d",
 			cci_dev->soc_info.index, master, queue, rc);
 		return rc;
 	}
-	reinit_completion(&cci_dev->cci_master_info[master].report_q[queue]);
-	/*
-	 * Call validate queue to make sure queue is empty before starting.
-	 * If this call fails, don't proceed with i2c_write call. This is to
-	 * avoid overflow / underflow of queue
-	 */
-	rc = cam_cci_validate_queue(cci_dev,
-		cci_dev->cci_i2c_queue_info[master][queue].max_queue_size-1,
-		master, queue);
-	if (rc < 0) {
-		CAM_ERR(CAM_CCI, "CCI%d_I2C_M%d_Q%d Initial validataion failed rc %d",
-			cci_dev->soc_info.index, master, queue, rc);
-		goto ERROR;
-	}
-	if (c_ctrl->cci_info->retries > CCI_I2C_READ_MAX_RETRIES) {
-		CAM_ERR(CAM_CCI,
-			"CCI%d_I2C_M%d_Q%d Invalid read retries info retries from slave: %d, max retries: %d",
-			cci_dev->soc_info.index, master, queue, c_ctrl->cci_info->retries, CCI_I2C_READ_MAX_RETRIES);
-		goto ERROR;
-	}
-	rc = cam_cci_data_queue(cci_dev, c_ctrl, queue, sync_en);
-	if (rc < 0) {
-		CAM_ERR(CAM_CCI,
-			"CCI%d_I2C_M%d_Q%d Failed in queueing the data for rc: %d",
-			cci_dev->soc_info.index, master, queue, rc);
-		goto ERROR;
-	}
 
-ERROR:
-	mutex_lock(&cci_dev->cci_master_info[master].freq_cnt_lock);
-	if (--cci_dev->cci_master_info[master].freq_ref_cnt == 0)
-		up(&cci_dev->cci_master_info[master].master_sem);
-	mutex_unlock(&cci_dev->cci_master_info[master].freq_cnt_lock);
+	cci_master_info = &cci_dev->cci_master_info[master];
+	mutex_lock(&cci_master_info->mutex_q[queue]);
+	rc = cam_cci_i2c_write_locked(cci_dev, c_ctrl, master, queue, sync_en);
+	mutex_unlock(&cci_master_info->mutex_q[queue]);
+
+	cam_cci_put_clk_param(cci_dev, master);
 	return rc;
 }
 
@@ -1581,7 +1608,6 @@ static void cam_cci_write_async_helper(struct work_struct *work)
 		container_of(work, struct cci_write_async, work);
 	struct cam_sensor_i2c_reg_setting *i2c_msg;
 	enum cci_i2c_master_t master;
-	struct cam_cci_master_info *cci_master_info;
 
 	cam_common_util_thread_switch_delay_detect(
 		"cam_cci_workq", "schedule", cam_cci_write_async_helper,
@@ -1590,12 +1616,9 @@ static void cam_cci_write_async_helper(struct work_struct *work)
 	cci_dev = write_async->cci_dev;
 	i2c_msg = &write_async->c_ctrl.cfg.cci_i2c_write_cfg;
 	master = write_async->c_ctrl.cci_info->cci_i2c_master;
-	cci_master_info = &cci_dev->cci_master_info[master];
 
-	mutex_lock(&cci_master_info->mutex_q[write_async->queue]);
 	rc = cam_cci_i2c_write(&(cci_dev->v4l2_dev_str.sd),
 		&write_async->c_ctrl, write_async->queue, write_async->sync_en);
-	mutex_unlock(&cci_master_info->mutex_q[write_async->queue]);
 	if (rc < 0)
 		CAM_ERR(CAM_CCI, "CCI%d_I2C_M%d_Q%d Failed rc: %d",
 		cci_dev->soc_info.index, master, write_async->queue, rc);
@@ -1907,10 +1930,8 @@ static int32_t cam_cci_write(struct v4l2_subdev *sd,
 	switch (c_ctrl->cmd) {
 	CAM_DBG(CAM_CCI, "CCI%d_I2C_M%d ctrl_cmd = %d", cci_dev->soc_info.index, master, c_ctrl->cmd);
 	case MSM_CCI_I2C_WRITE_SYNC_BLOCK:
-		mutex_lock(&cci_master_info->mutex_q[SYNC_QUEUE]);
 		rc = cam_cci_i2c_write(sd, c_ctrl,
 			SYNC_QUEUE, MSM_SYNC_ENABLE);
-		mutex_unlock(&cci_master_info->mutex_q[SYNC_QUEUE]);
 		break;
 	case MSM_CCI_I2C_WRITE_SYNC:
 		rc = cam_cci_i2c_write_async(sd, c_ctrl,
@@ -1918,20 +1939,43 @@ static int32_t cam_cci_write(struct v4l2_subdev *sd,
 		break;
 	case MSM_CCI_I2C_WRITE:
 	case MSM_CCI_I2C_WRITE_SEQ:
-	case MSM_CCI_I2C_WRITE_BURST:
+	case MSM_CCI_I2C_WRITE_BURST: {
+		enum cci_i2c_queue_t queue = PRIORITY_QUEUE;
+		bool locked = false;
+
+		if (cci_dev->cci_state != CCI_STATE_ENABLED) {
+			CAM_ERR(CAM_CCI, "invalid cci: %d state: %d",
+				cci_dev->soc_info.index, cci_dev->cci_state);
+			return -EINVAL;
+		}
+
+		CAM_DBG(CAM_CCI, "CCI%d_I2C_M%d set param sid 0x%x retries %d id_map %d",
+			cci_dev->soc_info.index, master, c_ctrl->cci_info->sid,
+			c_ctrl->cci_info->retries, c_ctrl->cci_info->id_map);
+
+		rc = cam_cci_set_clk_param(cci_dev, c_ctrl);
+		if (rc < 0) {
+			CAM_ERR(CAM_CCI, "CCI%d_I2C_M%d cam_cci_set_clk_param failed rc %d",
+				cci_dev->soc_info.index, master, rc);
+			return rc;
+		}
+
 		for (i = 0; i < NUM_QUEUES; i++) {
 			if (mutex_trylock(&cci_master_info->mutex_q[i])) {
-				rc = cam_cci_i2c_write(sd, c_ctrl, i,
-					MSM_SYNC_DISABLE);
-				mutex_unlock(&cci_master_info->mutex_q[i]);
-				return rc;
+				queue = i;
+				locked = true;
+				break;
 			}
 		}
-		mutex_lock(&cci_master_info->mutex_q[PRIORITY_QUEUE]);
-		rc = cam_cci_i2c_write(sd, c_ctrl,
-			PRIORITY_QUEUE, MSM_SYNC_DISABLE);
-		mutex_unlock(&cci_master_info->mutex_q[PRIORITY_QUEUE]);
+		if (!locked)
+			mutex_lock(&cci_master_info->mutex_q[queue]);
+
+		rc = cam_cci_i2c_write_locked(cci_dev, c_ctrl, master, queue,
+			MSM_SYNC_DISABLE);
+		mutex_unlock(&cci_master_info->mutex_q[queue]);
+		cam_cci_put_clk_param(cci_dev, master);
 		break;
+	}
 	case MSM_CCI_I2C_WRITE_ASYNC:
 		rc = cam_cci_i2c_write_async(sd, c_ctrl,
 			PRIORITY_QUEUE, MSM_SYNC_DISABLE);

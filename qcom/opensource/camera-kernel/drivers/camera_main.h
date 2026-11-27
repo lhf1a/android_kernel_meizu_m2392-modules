@@ -37,6 +37,7 @@ extern struct platform_driver cam_sensor_platform_driver;
 extern struct platform_driver cam_eeprom_platform_driver;
 extern struct platform_driver cam_ois_platform_driver;
 extern struct platform_driver cam_tpg_driver;
+extern struct platform_driver vd6281_adapter_cci_driver;
 extern struct i2c_driver cam_actuator_i2c_driver;
 extern struct i2c_driver cam_flash_i2c_driver;
 extern struct i2c_driver cam_ois_i2c_driver;
@@ -150,6 +151,9 @@ static struct platform_driver *const cam_component_platform_drivers[] = {
 	&cam_custom_hw_sub_mod_driver,
 	&cam_custom_csid_driver,
 	&custom_driver,
+#endif
+#ifdef CONFIG_SPECTRA_SENSOR
+	&vd6281_adapter_cci_driver,
 #endif
 };
 

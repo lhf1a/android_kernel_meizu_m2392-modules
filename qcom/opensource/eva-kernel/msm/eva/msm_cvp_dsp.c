@@ -592,7 +592,8 @@ int cvp_dsp_shutdown(uint32_t session_flag)
 	cmd.type = CPU2DSP_SHUTDOWN;
 
 	mutex_lock(&me->tx_lock);
-	if (READ_ONCE(cvp_dsp_stopping) || kthread_should_stop() ||
+	if (READ_ONCE(cvp_dsp_stopping) ||
+	    ((current->flags & PF_KTHREAD) && kthread_should_stop()) ||
 	    me->state == DSP_INVALID)
 		goto exit;
 
@@ -2031,7 +2032,8 @@ wait_dsp:
 	rc = wait_for_completion_interruptible(
 			&me->completions[CPU2DSP_MAX_CMD]);
 
-	if (READ_ONCE(cvp_dsp_stopping) || kthread_should_stop() ||
+	if (READ_ONCE(cvp_dsp_stopping) ||
+	    ((current->flags & PF_KTHREAD) && kthread_should_stop()) ||
 	    me->state == DSP_INVALID)
 		goto exit;
 

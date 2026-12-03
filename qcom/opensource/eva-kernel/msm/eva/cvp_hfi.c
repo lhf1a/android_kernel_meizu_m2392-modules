@@ -2228,11 +2228,16 @@ static void __session_clean(struct cvp_hal_session *session)
 			break;
 		}
 	}
-	/* Remove the IDR id assigned to this session */
+	/* Clear inst->sess_id before releasing the IDR so reused IDs never collide */
 	mutex_lock(&core->idr_mtx);
-	tmp = idr_remove(&core->sess_idr, inst->sess_id);
-	if (tmp != session)
-		dprintk(CVP_WARN, "%s: session\n", __func__);
+	if (inst->sess_id) {
+		u32 sess_id = inst->sess_id;
+
+		WRITE_ONCE(inst->sess_id, 0);
+		tmp = idr_remove(&core->sess_idr, sess_id);
+		if (tmp != session)
+			dprintk(CVP_WARN, "%s: session\n", __func__);
+	}
 	mutex_unlock(&core->idr_mtx);
 
 	/* Poison the session handle with zeros */
@@ -2322,7 +2327,7 @@ static int iris_hfi_session_init(void *device, void *session_id,
 
 	__set_default_sys_properties(device);
 
-	inst->sess_id = id;
+	WRITE_ONCE(inst->sess_id, id);
 
 	if (call_hfi_pkt_op(dev, session_init, &pkt, s)) {
 		dprintk(CVP_ERR, "session_init: failed to create packet\n");
@@ -2340,7 +2345,7 @@ static int iris_hfi_session_init(void *device, void *session_id,
 err_session_init_fail:
 	if (s)
 		__session_clean(s);
-	inst->sess_id = 0;
+	WRITE_ONCE(inst->sess_id, 0);
 	*new_session = NULL;
 	mutex_unlock(&dev->lock);
 	return -EINVAL;

@@ -117,6 +117,25 @@ int cvp_handle_close(void *instance)
 	handle = cvp_handle_get(instance);
 	if (!handle)
 		goto out;
+	/* Wake any sleeping receive/fence ioctl before waiting for handle->calls. */
+	down_read(&handle->calls);
+	if (handle->inst) {
+		struct msm_cvp_inst *inst = handle->inst;
+		unsigned long flags;
+
+		spin_lock_irqsave(&inst->session_queue.lock, flags);
+		inst->session_queue.state = QUEUE_INVALID;
+		spin_unlock_irqrestore(&inst->session_queue.lock, flags);
+		wake_up_all(&inst->session_queue.wq);
+
+		spin_lock_irqsave(&inst->session_queue_fence.lock, flags);
+		inst->session_queue_fence.state = QUEUE_INVALID;
+		spin_unlock_irqrestore(&inst->session_queue_fence.lock, flags);
+		wake_up_all(&inst->session_queue_fence.wq);
+
+		wake_up_all(&inst->event_handler.wq);
+	}
+	up_read(&handle->calls);
 	down_write(&handle->calls);
 	mutex_lock(&cvp_handles_lock);
 	if (!list_empty(&handle->list)) {

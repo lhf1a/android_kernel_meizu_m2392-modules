@@ -215,6 +215,7 @@ struct msm_cvp_inst *cvp_get_inst_validate(struct msm_cvp_core *core,
 	if (!sessObj || sessObj != inst->session) {
 		dprintk(CVP_ERR,
 			"Either sessionObj is null or not matching with inst->session\n");
+		cvp_put_inst(inst);
 		return NULL;
 	}
 
@@ -697,7 +698,7 @@ void msm_cvp_comm_session_clean(struct msm_cvp_inst *inst)
 		dprintk(CVP_ERR,
 			"Session clean failed :%pK\n", inst);
 	}
-	inst->session = NULL;
+	WRITE_ONCE(inst->session, NULL);
 	mutex_unlock(&inst->lock);
 }
 

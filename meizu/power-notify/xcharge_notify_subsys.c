@@ -184,7 +184,7 @@ static int xcharge_notify_start(void)
 		mutex_unlock(&queue_lifecycle_lock);
 		return 0;
 	}
-	wq = alloc_ordered_workqueue("xcharge_notify_subsys_wq", WQ_MEM_RECLAIM);
+	wq = alloc_ordered_workqueue("xcharge_notify_subsys_wq", WQ_MEM_RECLAIM | WQ_FREEZABLE);
 	if (!wq) {
 		mutex_unlock(&queue_lifecycle_lock);
 		return -ENOMEM;

@@ -99,7 +99,7 @@ static void meizu_charge_work(struct work_struct *work)
 	struct goodix_meizu *mz = container_of(work, struct goodix_meizu, charge_work);
 
 	mutex_lock(&mz->state_lock);
-	if (!mz->stopping)
+	if (!mz->stopping && !atomic_read(&mz->cd->suspended))
 		meizu_charge(mz->cd, mz->charge_mode);
 	mutex_unlock(&mz->state_lock);
 }
@@ -109,7 +109,7 @@ static void meizu_unplug_work(struct work_struct *work)
 	struct goodix_meizu *mz = container_of(work, struct goodix_meizu, unplug_work);
 
 	mutex_lock(&mz->state_lock);
-	if (!mz->stopping)
+	if (!mz->stopping && !atomic_read(&mz->cd->suspended))
 		meizu_charge(mz->cd, mz->charge_mode);
 	mutex_unlock(&mz->state_lock);
 }
@@ -239,7 +239,7 @@ static void meizu_force_release_work(struct work_struct *work)
 		mz->lp_origin = false;
 		if (atomic_read(&mz->cd->suspended)) {
 			goodix_meizu_fod(mz->cd, false);
-			mod_delayed_work(system_wq, &mz->reenable, msecs_to_jiffies(1000));
+			mod_delayed_work(system_freezable_wq, &mz->reenable, msecs_to_jiffies(1000));
 		}
 	}
 	mutex_unlock(&mz->state_lock);
@@ -291,7 +291,7 @@ void goodix_meizu_normal_event(struct goodix_ts_core *cd,
 			mz->normal_pressed = true;
 			mz->lp_origin = false;
 			mz->drop_frames = 0;
-			mod_delayed_work(system_wq, &mz->force_release,
+			mod_delayed_work(system_freezable_wq, &mz->force_release,
 					msecs_to_jiffies(3000));
 		} else if (!pressed && mz->normal_pressed) {
 			mz_gesture_report(cd->input_dev, 0x272, 0);
@@ -332,7 +332,7 @@ void goodix_meizu_lp_event(struct goodix_ts_core *cd,
 			mz->fod_active = true;
 			mz->lp_origin = true;
 			mz->drop_frames = 0;
-			mod_delayed_work(system_wq, &mz->force_release,
+			mod_delayed_work(system_freezable_wq, &mz->force_release,
 					msecs_to_jiffies(3000));
 		}
 		break;
@@ -580,7 +580,7 @@ int goodix_meizu_init(struct goodix_ts_core *cd)
 	INIT_DELAYED_WORK(&mz->reenable, meizu_reenable_work);
 	INIT_WORK(&mz->charge_work, meizu_charge_work);
 	INIT_WORK(&mz->unplug_work, meizu_unplug_work);
-	mz->charge_wq = alloc_ordered_workqueue("goodix_meizu_charge", WQ_MEM_RECLAIM);
+	mz->charge_wq = alloc_ordered_workqueue("goodix_meizu_charge", WQ_MEM_RECLAIM | WQ_FREEZABLE);
 	if (!mz->charge_wq) {
 		devm_kfree(&cd->pdev->dev, mz);
 		return -ENOMEM;

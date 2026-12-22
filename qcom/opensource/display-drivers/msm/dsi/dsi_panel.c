@@ -773,12 +773,50 @@ module_param(m2392_idle_aod, bool, 0644);
 MODULE_PARM_DESC(m2392_idle_aod,
 		 "Use hardware Idle Mode (0x39) for non-fullscreen AOD on m2392");
 
+static bool m2392_aod_fixed_low = true;
+module_param(m2392_aod_fixed_low, bool, 0644);
+MODULE_PARM_DESC(m2392_aod_fixed_low,
+		 "Lock m2392 Idle-Mode AOD to fixed DBV (m2392_aod_low_dbv)");
+
+static u32 m2392_aod_low_dbv = 0x02a0;
+module_param(m2392_aod_low_dbv, uint, 0644);
+MODULE_PARM_DESC(m2392_aod_low_dbv,
+		 "Fixed Idle-Mode AOD DBV (0x51[4..5]) on m2392 when m2392_aod_fixed_low=1");
+
 #define M2392_AOD_HIGH_BL_THRESHOLD 120
 
 static enum dsi_cmd_set_type dsi_panel_m2392_aod_cmd_for_bl(u32 bl_lvl)
 {
+	if (m2392_aod_fixed_low)
+		return DSI_CMD_SET_M2392_AOD_LOW;
 	return (bl_lvl >= M2392_AOD_HIGH_BL_THRESHOLD) ?
 		DSI_CMD_SET_M2392_AOD_HIGH : DSI_CMD_SET_M2392_AOD_LOW;
+}
+
+static int dsi_panel_m2392_tx_aod_cmd(struct dsi_panel *panel,
+				      enum dsi_cmd_set_type cmd)
+{
+	if (m2392_aod_fixed_low && cmd == DSI_CMD_SET_M2392_AOD_LOW &&
+	    m2392_aod_low_dbv > 0 && panel->cur_mode &&
+	    panel->cur_mode->priv_info &&
+	    panel->cur_mode->priv_info->cmd_sets[DSI_CMD_SET_LP1].count > 0) {
+		u8 dbv[6] = {
+			0x00, 0x00, 0x00, 0x00,
+			(u8)((m2392_aod_low_dbv >> 8) & 0xff),
+			(u8)(m2392_aod_low_dbv & 0xff),
+		};
+		ssize_t wrc;
+		int rc;
+
+		/* Enter hardware Idle Mode (0x39 + 0x2c) without flashing 0x0332. */
+		rc = dsi_panel_tx_cmd_set(panel, DSI_CMD_SET_LP1);
+		if (rc)
+			return rc;
+		wrc = mipi_dsi_dcs_write(&panel->mipi_device, 0x51,
+					 dbv, sizeof(dbv));
+		return wrc < 0 ? (int)wrc : 0;
+	}
+	return dsi_panel_tx_cmd_set(panel, cmd);
 }
 
 int dsi_panel_meizu_set_aod_light(struct dsi_panel *panel, int mode,
@@ -793,12 +831,16 @@ int dsi_panel_meizu_set_aod_light(struct dsi_panel *panel, int mode,
 	mutex_lock(&panel->panel_lock);
 	if (panel->panel_initialized && (mode == 0 || mode == 1)) {
 		if (dsi_panel_is_m2392(panel))
-			cmd = mode ? DSI_CMD_SET_M2392_AOD_HIGH :
+			cmd = (!m2392_aod_fixed_low && mode) ?
+				DSI_CMD_SET_M2392_AOD_HIGH :
 				DSI_CMD_SET_M2392_AOD_LOW;
 		else
 			cmd = mode ? DSI_CMD_SET_AOD_HIGH_BRIGHTNESS :
 				DSI_CMD_SET_AOD_LOW_BRIGHTNESS;
-		rc = dsi_panel_tx_cmd_set(panel, cmd);
+		if (dsi_panel_is_m2392(panel))
+			rc = dsi_panel_m2392_tx_aod_cmd(panel, cmd);
+		else
+			rc = dsi_panel_tx_cmd_set(panel, cmd);
 		if (!rc && dsi_panel_is_m2392(panel))
 			panel->meizu_last_aod_command = cmd;
 		/* Stock updates this global even when transmission fails. */
@@ -855,7 +897,7 @@ static int dsi_panel_update_backlight(struct dsi_panel *panel,
 				dsi_panel_m2392_aod_cmd_for_bl(raw_bl);
 
 			if (panel->meizu_last_aod_command != (int)cmd) {
-				rc = dsi_panel_tx_cmd_set(panel, cmd);
+				rc = dsi_panel_m2392_tx_aod_cmd(panel, cmd);
 				if (!rc)
 					panel->meizu_last_aod_command = cmd;
 				else
@@ -946,7 +988,7 @@ int dsi_panel_meizu_set_hbm(struct dsi_panel *panel, int mode)
 					dsi_panel_m2392_aod_cmd_for_bl(panel->bl_config.bl_level);
 				if (panel->cur_mode && panel->cur_mode->priv_info &&
 				    panel->cur_mode->priv_info->cmd_sets[aod_cmd].count > 0) {
-					rc = dsi_panel_tx_cmd_set(panel, aod_cmd);
+					rc = dsi_panel_m2392_tx_aod_cmd(panel, aod_cmd);
 					if (!rc)
 						panel->meizu_last_aod_command = aod_cmd;
 				}
@@ -4881,7 +4923,7 @@ int dsi_panel_set_lp1(struct dsi_panel *panel)
 			if (panel->meizu_aod_active &&
 			    panel->meizu_last_aod_command == (int)cmd)
 				goto exit;
-			rc = dsi_panel_tx_cmd_set(panel, cmd);
+			rc = dsi_panel_m2392_tx_aod_cmd(panel, cmd);
 			if (!rc) {
 				panel->meizu_aod_active = true;
 				panel->meizu_hbm_mode = 0;
@@ -5304,7 +5346,7 @@ int dsi_panel_switch(struct dsi_panel *panel)
 
 		if (panel->cur_mode && panel->cur_mode->priv_info &&
 		    panel->cur_mode->priv_info->cmd_sets[aod_cmd].count > 0)
-			dsi_panel_tx_cmd_set(panel, aod_cmd);
+			dsi_panel_m2392_tx_aod_cmd(panel, aod_cmd);
 	}
 
 	mutex_unlock(&panel->panel_lock);

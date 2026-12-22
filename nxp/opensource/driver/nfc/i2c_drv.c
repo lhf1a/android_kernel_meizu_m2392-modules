@@ -265,8 +265,12 @@ int i2c_write(struct nfc_dev *nfc_dev, const char *buf, size_t count,
 		ret = i2c_master_send(nfc_dev->i2c_dev.client, buf, count);
 		NFCLOG_IPC(nfc_dev, false, "%s ret %d", __func__, ret);
 		if (ret <= 0) {
-			pr_warn("%s: write failed ret(%d), maybe in standby\n",
-				__func__, ret);
+			if (retry_cnt == max_retry_cnt)
+				pr_warn("%s: write failed ret(%d) after %d retries\n",
+					__func__, ret, retry_cnt);
+			else
+				pr_debug("%s: write retry %d/%d ret(%d), maybe in standby\n",
+					 __func__, retry_cnt, max_retry_cnt, ret);
 			usleep_range(WRITE_RETRY_WAIT_TIME_US,
 				     WRITE_RETRY_WAIT_TIME_US + 100);
 		} else if (ret != count) {

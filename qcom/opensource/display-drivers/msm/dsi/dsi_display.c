@@ -900,10 +900,14 @@ static bool dsi_display_validate_reg_read(struct dsi_panel *panel)
 
 	for (j = 0; j < config->groups; ++j) {
 		for (i = 0; i < len; ++i) {
-			if (config->return_buf[i] !=
-				config->status_value[group + i]) {
-				DRM_ERROR("mismatch: 0x%x\n",
-						config->return_buf[i]);
+			u8 got = config->return_buf[i];
+			u8 expect = config->status_value[group + i];
+
+			if (got != expect &&
+			    !(dsi_panel_is_m2392(panel) &&
+			      panel->meizu_aod_active &&
+			      len == 1 && expect == 0x9c && got == 0xdc)) {
+				DRM_ERROR("mismatch: 0x%x\n", got);
 				break;
 			}
 		}

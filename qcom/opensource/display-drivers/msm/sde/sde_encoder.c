@@ -1543,10 +1543,16 @@ static int _sde_encoder_rsc_client_update_vsync_wait(
 	int wait_refcount = 0, ret = 0;
 	int pipe = -1;
 	int wait_count = 0;
+	bool lp_mode = false;
+	bool switched_wd_te = false;
 	struct drm_crtc *primary_crtc;
 	struct drm_crtc *crtc;
 
 	crtc = sde_enc->crtc;
+	if (sde_enc->cur_master && sde_enc->cur_master->connector) {
+		int lp = sde_connector_get_lp(sde_enc->cur_master->connector);
+		lp_mode = (lp == SDE_MODE_DPMS_LP1 || lp == SDE_MODE_DPMS_LP2);
+	}
 
 	if (wait_vblank_crtc_id)
 		wait_refcount =
@@ -1575,6 +1581,13 @@ static int _sde_encoder_rsc_client_update_vsync_wait(
 				sde_enc->rsc_client))
 			break;
 
+		if (crtc->base.id == wait_vblank_crtc_id && lp_mode &&
+				!switched_wd_te &&
+				!sde_enc->disp_info.is_te_using_watchdog_timer) {
+			sde_encoder_helper_switch_vsync(drm_enc, true);
+			switched_wd_te = true;
+		}
+
 		if (crtc->base.id == wait_vblank_crtc_id)
 			ret = sde_encoder_wait_for_event(drm_enc,
 					MSM_ENC_VBLANK);
@@ -1588,10 +1601,15 @@ static int _sde_encoder_rsc_client_update_vsync_wait(
 			 * rsc hardware may hang without vsync. avoid rsc hang
 			 * by generating the vsync from watchdog timer.
 			 */
-			if (crtc->base.id == wait_vblank_crtc_id)
+			if (crtc->base.id == wait_vblank_crtc_id) {
 				sde_encoder_helper_switch_vsync(drm_enc, true);
+				switched_wd_te = true;
+			}
 		}
 	}
+
+	if (switched_wd_te && !sde_enc->disp_info.is_te_using_watchdog_timer)
+		sde_encoder_helper_switch_vsync(drm_enc, false);
 
 	if (wait_count >= MAX_RSC_WAIT)
 		SDE_EVT32(DRMID(drm_enc), wait_vblank_crtc_id, wait_count,

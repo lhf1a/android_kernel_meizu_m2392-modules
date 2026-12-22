@@ -1105,13 +1105,25 @@ enum Tfa98xx_Error tfa9875_tfa_status(struct tfa_device* tfa)
 	/*
 	 * checking clocking stability.
 	 */
-	if (!tfa_get_bf(tfa, TFA9875_BF_CLKS))
-		pr_err("ERROR: CLKS is unstable\n");
-	if (!tfa_get_bf(tfa, TFA9875_BF_PLLS))
-		pr_err("ERROR: PLL not locked\n");
-	if (tfa_get_bf(tfa, TFA9875_BF_TDMERR) ||
-		tfa_get_bf(tfa, TFA9875_BF_TDMLUTER))
-		pr_err("TDM related errors: STATUS_FLAG1 = 0x%x\n", (uint16_t)tfa_read_reg(tfa, TFA9875_BF_TDMERR));
+	{
+		int clks = tfa_get_bf(tfa, TFA9875_BF_CLKS);
+		int plls = tfa_get_bf(tfa, TFA9875_BF_PLLS);
+		int tdmerr = tfa_get_bf(tfa, TFA9875_BF_TDMERR);
+		int tdmluter = tfa_get_bf(tfa, TFA9875_BF_TDMLUTER);
+
+		if (!clks)
+			pr_err("ERROR: CLKS is unstable\n");
+		if (!plls)
+			pr_err("ERROR: PLL not locked\n");
+		if (tdmerr)
+			tfa_set_bf_volatile(tfa, (uint16_t)TFA9875_BF_ICLTDMER, 1);
+		if (tdmluter || (tdmerr && (!clks || !plls)))
+			pr_err("TDM related errors: STATUS_FLAG1 = 0x%x\n",
+			       (uint16_t)tfa_read_reg(tfa, TFA9875_BF_TDMERR));
+		else if (tdmerr)
+			pr_debug("TDM transient flag cleared: STATUS_FLAG1 = 0x%x\n",
+				 (uint16_t)tfa_read_reg(tfa, TFA9875_BF_TDMERR));
+	}
 	if (tfa_get_bf(tfa, TFA9875_BF_BODNOK))
 	{
 		pr_err("BODNOK error detected : STATUS_FLAG3 = 0x%x\n", (uint16_t)tfa_read_reg(tfa, TFA9875_BF_BODNOK));

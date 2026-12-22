@@ -322,7 +322,7 @@ static int sr100_dev_transceive(struct sr100_dev *d, int mode, int count)
 		}
 		count -= NORMAL_MODE_HEADER_LEN;
 		if (count > 0) {
-			udelay(10);
+			usleep_range(30, 50);
 			rc = spi_write(d->spi, d->tx_buffer + NORMAL_MODE_HEADER_LEN,
 				       count);
 			sr100_log_uci("UCIX", "PYD",
@@ -464,7 +464,6 @@ static ssize_t sr100_dev_read(struct file *file, char __user *buffer,
 	struct sr100_dev *d = file->private_data;
 	bool firmware;
 	unsigned int generation;
-	size_t bytes;
 	int rc = sr100_begin(d);
 
 	if (rc)
@@ -487,9 +486,6 @@ static ssize_t sr100_dev_read(struct file *file, char __user *buffer,
 	}
 	if (READ_ONCE(d->read_abort_requested))
 		goto abort;
-	/* Drain the cached packet even if the chip has already lowered IRQ. */
-	if (!firmware && d->rx_pending)
-		goto copy_pending;
 	d->timeOutInMs = msecs_to_jiffies(500);
 	memset(d->rx_buffer, 0, SR100_BUFSIZE);
 	if (!gpio_get_value(d->irq_gpio) && (file->f_flags & O_NONBLOCK)) {
@@ -546,25 +542,16 @@ again:
 				rc = -EIO;
 			goto out;
 		}
-		d->rx_offset = 0;
-		d->rx_pending = d->read_count;
-		goto copy_pending;
 	}
-	rc = copy_to_user(buffer, d->rx_buffer, d->read_count) ?
-		-EFAULT : d->read_count;
-	goto out;
-copy_pending:
+	/* Match stock NXP sr100 / uwb_uci.helios.nxp4mz.so contract:
+	 * userspace passes NORMAL_MODE_HEADER_LEN (4) into a 4200-byte buffer
+	 * and expects the entire UCI packet (d->read_count bytes) in one read.
+	 */
 	if (READ_ONCE(d->read_abort_requested) ||
 	    generation != atomic_read(&d->transport_generation))
 		goto abort;
-	bytes = min_t(size_t, count, d->rx_pending);
-	if (copy_to_user(buffer, d->rx_buffer + d->rx_offset, bytes)) {
-		rc = -EFAULT;
-		goto out;
-	}
-	d->rx_offset += bytes;
-	d->rx_pending -= bytes;
-	rc = bytes;
+	rc = copy_to_user(buffer, d->rx_buffer, d->read_count) ?
+		-EFAULT : d->read_count;
 	goto out;
 abort:
 	d->rx_pending = 0;
@@ -760,9 +747,8 @@ static int sr100_probe(struct spi_device *spi)
 		goto fail;
 	}
 	irq_set_status_flags(spi->irq, IRQ_NOAUTOEN);
-	rc = devm_request_threaded_irq(&spi->dev, spi->irq, NULL,
-				 sr100_dev_irq_handler, IRQF_TRIGGER_RISING | IRQF_ONESHOT,
-				 "srxxx", d);
+	rc = devm_request_irq(&spi->dev, spi->irq, sr100_dev_irq_handler,
+			      IRQF_TRIGGER_HIGH, "srxxx", d);
 	if (rc)
 		goto fail;
 	d->irq_requested = true;

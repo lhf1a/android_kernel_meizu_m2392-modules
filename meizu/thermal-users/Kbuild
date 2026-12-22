@@ -1,0 +1,2 @@
+obj-m += m2392_thermal_users.o
+obj-m += m2392_thermal_ibat.o

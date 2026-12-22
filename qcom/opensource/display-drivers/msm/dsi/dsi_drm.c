@@ -431,7 +431,12 @@ static bool _dsi_bridge_mode_validate_and_fixup(struct drm_bridge *bridge,
 			crtc_state->active_changed)
 		adj_mode->dsi_mode_flags &= ~DSI_MODE_FLAG_DMS;
 
-	/* No DMS/VRR when drm pipeline is changing */
+	/* No DMS/VRR when drm pipeline is changing.
+	 * On m2392 BOE NT37290, live DMS across resolution changes (1368x3192 <->
+	 * 912x2128, changing DSI bitclk 1372 MHz <-> 830 MHz and DSC geometry)
+	 * corrupts display output until panel power-cycle; same-resolution FPS
+	 * switches (120/60/30 Hz) remain seamless DMS.
+	 */
 	if (!dsi_display_mode_match(&cur_dsi_mode, adj_mode,
 		DSI_MODE_MATCH_FULL_TIMINGS) &&
 		(!(adj_mode->dsi_mode_flags & DSI_MODE_FLAG_VRR)) &&
@@ -439,7 +444,11 @@ static bool _dsi_bridge_mode_validate_and_fixup(struct drm_bridge *bridge,
 		(!(adj_mode->dsi_mode_flags & DSI_MODE_FLAG_POMS_TO_VID)) &&
 		(!(adj_mode->dsi_mode_flags & DSI_MODE_FLAG_POMS_TO_CMD)) &&
 		(!crtc_state->active_changed ||
-		 display->is_cont_splash_enabled)) {
+		 display->is_cont_splash_enabled) &&
+		!(!display->is_cont_splash_enabled &&
+		  dsi_panel_is_m2392(display->panel) &&
+		  (cur_dsi_mode.timing.h_active != adj_mode->timing.h_active ||
+		   cur_dsi_mode.timing.v_active != adj_mode->timing.v_active))) {
 		adj_mode->dsi_mode_flags |= DSI_MODE_FLAG_DMS;
 
 		SDE_EVT32(SDE_EVTLOG_FUNC_CASE2,
